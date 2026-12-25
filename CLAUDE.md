@@ -449,6 +449,18 @@ Key components:
   Do not add a third view, and do not mount it through a `UIHostingController`: that
   applies the tvOS title-safe inset to the content, so every caption margin is
   measured against the wrong box.
+- **The caption band has one bottom line, `CaptionBaseline`** (`Views/Player/Subtitles/SubtitlePlacement.swift`).
+  Unplaced cues and coarse bottom-band cues rest on it and grow upward. Position
+  moves it, and it never drops into the 60 pt TV-safe inset: an overscanning TV
+  cropped one-line cues away and cut two-line ones when it could. Placement
+  (Settings, Quick Adjust) is Below Picture by default: a two-line cue sits just
+  under a letterboxed picture, or as low as the safe area allows when the bar is
+  short. The picture is the aspect-fit rect (engine `videoSize`, else the copy's
+  Plex dimensions; some items never report a presentation size) less black bars
+  baked into the frame, which `LetterboxDetector` finds from five scrub frames
+  once per file (`LetterboxCache`). Fine-positioned cues keep their position;
+  bitmaps in the bottom quarter move by the band's shift; libass dialogue
+  only lifts (never below the script's own margin), so Below Picture leaves ASS on the picture.
 - **ASS/SSA renders through libass**, inside `CaptionOverlayView` as `ASSOverlayView`
   (one caption renderer, now with a libass layer). VOD loads with
   `preserveASSMarkup: true`, so an ASS track's cues arrive as raw event lines

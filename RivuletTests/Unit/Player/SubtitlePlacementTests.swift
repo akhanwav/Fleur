@@ -1,0 +1,108 @@
+import CoreGraphics
+import XCTest
+@testable import Rivulet
+
+final class SubtitlePlacementTests: XCTestCase {
+
+    private let screen = CGSize(width: 1920, height: 1080)
+    private let twoLines: CGFloat = 107
+    private var safe: CGFloat { CaptionBaseline.safeInset(container: screen) }
+
+    /// A centred picture of `aspect` filling the screen's width.
+    private func picture(aspect: CGFloat) -> CGRect {
+        let h = min(screen.height, screen.width / aspect)
+        return CGRect(x: 0, y: (screen.height - h) / 2, width: screen.width, height: h)
+    }
+
+    private func inset(_ picture: CGRect, _ placement: SubtitlePlacement, offset: CGFloat = 0,
+                       controls: CGFloat? = nil) -> CGFloat {
+        CaptionBaseline.bottomInset(container: screen, picture: picture, placement: placement,
+                                    twoLineHeight: twoLines, heightOffset: offset, controlsFloor: controls)
+    }
+
+    // MARK: Position
+
+    func test_lowestPosition_staysOnTheSafeEdge() {
+        let full = picture(aspect: 16.0 / 9)
+        XCTAssertEqual(safe, 60, accuracy: 0.01)
+        for placement in SubtitlePlacement.allCases {
+            XCTAssertEqual(inset(full, placement, offset: -100), safe, accuracy: 0.01)
+            XCTAssertEqual(inset(picture(aspect: 2.39), placement, offset: -100), safe, accuracy: 0.01)
+        }
+    }
+
+    func test_highestPosition_keepsATwoLineCueInsideTheSafeArea() {
+        let v = inset(picture(aspect: 16.0 / 9), .inPicture, offset: 5000)
+        XCTAssertLessThanOrEqual(v + twoLines, screen.height - safe + 0.01)
+    }
+
+    func test_inPicture_widescreenRestsOnThePicture() {
+        let p = picture(aspect: 2.39)
+        let bar = screen.height - p.maxY
+        XCTAssertGreaterThan(inset(p, .inPicture), bar)
+    }
+
+    func test_belowPicture_twoLineCueFitsUnderThePicture() {
+        let p = picture(aspect: 2.39)    // bar about 138 pt: short of gap + two lines + safe
+        let roomy = picture(aspect: 2.76)  // bar about 192 pt
+        let v = inset(roomy, .belowPicture)
+        let gap = screen.height * CaptionBaseline.belowPictureGapFraction
+        XCTAssertGreaterThan(v, safe, "a roomy bar rests above the safe edge")
+        XCTAssertEqual(screen.height - v - twoLines, roomy.maxY + gap, accuracy: 0.01,
+                       "a two-line cue's top edge one gap under the picture")
+        // A short bar sits as low as the safe area allows.
+        XCTAssertEqual(inset(p, .belowPicture), safe, accuracy: 0.01)
+    }
+
+    func test_noBar_bothPlacementsAgree() {
+        let full = picture(aspect: 16.0 / 9)
+        XCTAssertEqual(inset(full, .inPicture), inset(full, .belowPicture), accuracy: 0.01)
+    }
+
+    func test_rail_liftsTheBand() {
+        XCTAssertEqual(inset(picture(aspect: 16.0 / 9), .belowPicture, controls: 360), 360, accuracy: 0.01)
+    }
+
+    func test_lowestUsefulUnits() {
+        // On the safe edge already: no lowering at all.
+        XCTAssertEqual(CaptionBaseline.lowestUsefulUnits(container: screen, picture: picture(aspect: 16.0 / 9),
+                                                         placement: .inPicture, twoLineHeight: twoLines), 0)
+        // 2.39 In Picture rests ~150 pt above the safe edge: 15 units, capped at 10.
+        XCTAssertEqual(CaptionBaseline.lowestUsefulUnits(container: screen, picture: picture(aspect: 2.39),
+                                                         placement: .inPicture, twoLineHeight: twoLines),
+                       -SubtitleAdjustments.heightUnitMax)
+    }
+
+    // MARK: Detection
+
+    /// A gray frame with black bands of `top` and `bottom` rows.
+    private func frame(width: Int = 320, height: Int = 180, top: Int, bottom: Int, luma: UInt8 = 120) -> CGImage {
+        var pixels = [UInt8](repeating: luma, count: width * height)
+        for row in 0..<top { for x in 0..<width { pixels[row * width + x] = 8 } }
+        for row in (height - bottom)..<height { for x in 0..<width { pixels[row * width + x] = 8 } }
+        let provider = CGDataProvider(data: Data(pixels) as CFData)!
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
+                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+
+    func test_detector_findsTopAndBottomBands() throws {
+        let bands = try XCTUnwrap(LetterboxDetector.bands(in: frame(top: 20, bottom: 30)))
+        XCTAssertEqual(bands.top, 20.0 / 180, accuracy: 0.001)
+        XCTAssertEqual(bands.bottom, 30.0 / 180, accuracy: 0.001)
+    }
+
+    func test_detector_darkFrameIsNotJudged() {
+        XCTAssertNil(LetterboxDetector.bands(in: frame(top: 0, bottom: 0, luma: 10)))
+        XCTAssertNil(LetterboxDetector.bands(in: frame(top: 60, bottom: 60)))
+    }
+
+    func test_combine_takesTheThinnestBandAndNeedsThreeFrames() {
+        let a = BakedLetterbox(top: 0.12, bottom: 0.12)
+        let dark = BakedLetterbox(top: 0.2, bottom: 0.25)
+        XCTAssertEqual(LetterboxDetector.combine([a, dark, a]), a)
+        XCTAssertEqual(LetterboxDetector.combine([a, a]), .none)
+        XCTAssertEqual(LetterboxDetector.combine([BakedLetterbox(top: 0.01, bottom: 0.12), a, a]),
+                       BakedLetterbox(top: 0, bottom: 0.12))
+    }
+}

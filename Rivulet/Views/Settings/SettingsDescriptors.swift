@@ -191,6 +191,10 @@ enum SettingsDescriptorStore {
             icon: "textformat",
             description: "How subtitles look. Use System Setting follows Accessibility in Apple TV Settings. The player's Subtitles panel changes this too, with a live preview."
         ),
+        "subtitlePlacement": SettingDescriptor(
+            icon: "rectangle.bottomhalf.inset.filled",
+            description: "Where subtitles sit on a widescreen film. Below Picture puts them in the black bar under the picture, including bars that are part of the video itself. In Picture keeps them on the image. Without a bar, both look the same."
+        ),
         "autoplayLimit": SettingDescriptor(
             icon: "moon.zzz",
             description: "After this many episodes play in a row, the next one waits for you instead of starting on its own."

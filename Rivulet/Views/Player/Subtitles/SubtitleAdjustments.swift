@@ -13,8 +13,10 @@
 //  units higher while another stays at the defaults. Both default to 0.
 //
 //  Height is stored as whole units of `heightUnitPt`, clamped to
-//  ±`heightUnitMax`, and does NOT move a cue that carries its own placement —
-//  an authored position must not drift with an app-level offset.
+//  ±`heightUnitMax`. It moves the whole caption band (`CaptionBaseline`) but
+//  NOT a cue with a fine position of its own — an authored position must not
+//  drift with an app-level offset. The band never drops into the TV-safe
+//  inset, whatever the units say.
 //
 
 import Foundation
@@ -126,8 +128,8 @@ enum SubtitleAdjustments {
     /// units. Hosts pass the raw units to the overlays, which convert here, so
     /// the units→points rule lives in one place.
     ///
-    /// Applied to the DEFAULT caption band only. A cue carrying its own
-    /// placement is exempt — see `AetherSubtitleOverlayView.placedCue`.
+    /// Applied to the caption band only. A cue with a fine position of its
+    /// own is exempt — see `CaptionOverlayView.layoutPlaced`.
     static func heightOffset(forUnits units: Int) -> CGFloat {
         CGFloat(clampUnits(units)) * heightUnitPt
     }

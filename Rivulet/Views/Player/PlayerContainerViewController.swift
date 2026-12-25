@@ -1342,6 +1342,11 @@ class PlayerContainerViewController: UIViewController {
             .sink { [weak self] units in self?.captionOverlay?.heightUnits = units }
             .store(in: &cancellables)
 
+        vm.$bakedLetterbox
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] bars in self?.captionOverlay?.bakedLetterbox = bars }
+            .store(in: &cancellables)
+
         // ASS/SSA track script for the overlay's libass layer.
         vm.$assTrack
             .receive(on: DispatchQueue.main)
@@ -1915,7 +1920,7 @@ class PlayerContainerViewController: UIViewController {
             onSelect: { _ in })
     }
 
-    /// Style (cycling, with live preview), Delay, Position.
+    /// Style (cycling, with live preview), Delay, Placement, Position.
     private func subtitlesTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> CardTrackListView {
         CardTrackListView(
             header: "Subtitles", rows: [],
@@ -1936,9 +1941,22 @@ class PlayerContainerViewController: UIViewController {
                     onStep: { [weak vm] step in vm?.adjustSubtitleDelay(bySteps: step) },
                     usesArrowKeys: true),
                 CardStepperConfig(
+                    title: "Placement",
+                    value: { [weak self] in (self?.captionOverlay?.placement ?? .current).title },
+                    onStep: { [weak self] _ in
+                        let next = SubtitlePlacement.current.toggled
+                        SubtitlePlacement.current = next
+                        self?.captionOverlay?.placement = next
+                    },
+                    usesArrowKeys: true),
+                CardStepperConfig(
                     title: "Position",
                     value: { [weak vm] in SubtitleAdjustments.formattedHeight(vm?.subtitleHeightUnits ?? 0) },
-                    onStep: { [weak vm] step in vm?.adjustSubtitleHeight(bySteps: step) },
+                    onStep: { [weak vm, weak self] step in
+                        vm?.adjustSubtitleHeight(
+                            bySteps: step,
+                            lowest: self?.captionOverlay?.lowestUsefulHeightUnits ?? -SubtitleAdjustments.heightUnitMax)
+                    },
                     usesArrowKeys: true),
             ],
             rowScale: Self.quickAdjustRowScale,

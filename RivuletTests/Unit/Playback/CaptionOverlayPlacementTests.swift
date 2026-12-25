@@ -9,15 +9,15 @@ import CoreGraphics
 ///
 /// The picture fills the canvas here, so picture fractions read straight off
 /// the numbers: `sideSafeFraction` 5% is x=50/950, `bandSideFraction` 10% is
-/// x=100/900, `bandEdgeFraction` 10% is y=100/900, and the bottom margin
-/// (`SubtitleAdjustments.bottomMarginFraction`) is the shared floor an unplaced
-/// bottom-resting box rests on (`defaultFloor`).
+/// x=100/900, and the TV-safe inset (`CaptionBaseline.safeVerticalFraction`)
+/// is the shared floor every bottom-resting box rests on (`defaultFloor`).
 @MainActor
 final class CaptionOverlayPlacementTests: XCTestCase {
 
     private let canvas = CGSize(width: 1_000, height: 1_000)
-    /// The default band's bottom edge: the picture's bottom margin above the frame's foot.
-    private var defaultFloor: CGFloat { canvas.height * (1 - SubtitleAdjustments.bottomMarginFraction) }
+    /// The default band's bottom edge: the safe inset above the frame's foot,
+    /// which is higher than the picture's own margin on a full-frame picture.
+    private var defaultFloor: CGFloat { canvas.height * (1 - CaptionBaseline.safeVerticalFraction) }
 
     // MARK: Anchored edge
 
@@ -75,16 +75,15 @@ final class CaptionOverlayPlacementTests: XCTestCase {
 
     /// Teletext arrives with a coarse `\an` and no percentage, so the column
     /// borrows the 10% anchor the WebVTT proxy writes for the same page, and
-    /// the bottom band rests at the symmetric 10% margin above the shared floor.
-    func testCoarseLeftBandUsesTheColumnAnchorAndBandMargin() {
+    /// the bottom band rests on the default band's line, so it follows Position.
+    func testCoarseLeftBandUsesTheColumnAnchorAndTheDefaultBand() {
         let frame = captionFrame(placement: .init(alignment: 1, position: nil))
 
         XCTAssertEqual(frame.minX, 100, accuracy: 0.5)
-        XCTAssertEqual(frame.maxY, 900, accuracy: 0.5)
+        XCTAssertEqual(frame.maxY, defaultFloor, accuracy: 0.5)
     }
 
-    /// When the floor rises above the 10% band margin (such as when controls
-    /// are visible), the floor still lifts the bottom teletext cue.
+    /// With the rail up, the bottom teletext cue rises with the band.
     func testCoarseLeftBandStillLiftsWhenFloorExceedsBandMargin() {
         let frame = captionFrame(
             placement: .init(alignment: 1, position: nil),

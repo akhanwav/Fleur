@@ -30,7 +30,13 @@
 //  edge the position names. A cue that gave only a coarse band (teletext)
 //  takes that band's resting anchor instead.
 //
-//  Only the user's Height stepper is placement-exempt.
+//  The default band has ONE bottom line (`CaptionBaseline`): every unplaced
+//  cue and every bottom-band cue without a fine position rests on it, grows
+//  upward from it, and moves with the Position stepper. It never drops below
+//  the TV-safe inset, so an overscanning TV cannot crop a caption. With
+//  Below Picture it sits in a letterboxed picture's bottom bar, measured
+//  against the picture as shown (the aspect-fit rect less any black bars
+//  baked into the frame, `bakedLetterbox`).
 //
 //  This replaced a SwiftUI implementation. Two things it had to fake are real
 //  here: the outline is one stroked draw rather than eight offset copies of
@@ -95,6 +101,23 @@ final class CaptionOverlayView: UIView {
     var videoSize: CGSize {
         didSet {
             guard videoSize != oldValue else { return }
+            setNeedsLayout()
+        }
+    }
+
+    /// On the picture or in the bar below it (Settings, Quick Adjust).
+    var placement: SubtitlePlacement = SubtitlePlacement.current {
+        didSet {
+            guard placement != oldValue else { return }
+            setNeedsLayout()
+        }
+    }
+
+    /// Black bars encoded into the frame itself, detected per title. The
+    /// picture the band measures against excludes them.
+    var bakedLetterbox: BakedLetterbox = .none {
+        didSet {
+            guard bakedLetterbox != oldValue else { return }
             setNeedsLayout()
         }
     }
@@ -402,35 +425,79 @@ final class CaptionOverlayView: UIView {
         return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
     }
 
-    /// The lowest any caption may sit, as a distance from the bottom of the
-    /// CONTAINER. EVERY cue obeys this, placed or not.
-    ///
-    /// Two anchors compete and the larger wins: the caption must sit
-    /// `SubtitleAdjustments.bottomMarginFraction` of the PICTURE above its
-    /// bottom edge (so letterboxed content is not captioned into its black
-    /// bar), and it must clear the rail when the rail is up (which is anchored
-    /// to the SCREEN). Taking the max means a 2.39:1 film with the rail hidden
-    /// lifts by its letterbox, while the same film with the rail up still
-    /// clears the chrome.
-    ///
-    /// Placed cues obey it too — Live TV is almost entirely placed cues, and
-    /// exempting them is what made its captions sit lower than VOD's. It is a
-    /// floor only: a cue asking to sit higher keeps its own position.
-    private func placementFloor(in size: CGSize) -> CGFloat {
+    /// The picture as the viewer sees it: the video rect less any black bars
+    /// baked into the frame. The band and the floor measure against this;
+    /// source positions still map onto the full `videoRect`, which is the
+    /// frame they were authored against.
+    private func pictureRect(in size: CGSize) -> CGRect {
         let rect = videoRect(in: size)
-        let letterbox = max(0, size.height - rect.maxY)
-        var base = letterbox + rect.height * SubtitleAdjustments.bottomMarginFraction
-        if controlsVisible {
-            base = max(base, SubtitleAdjustments.controlsFloor(pictureHeight: rect.height))
-        }
+        let top = rect.height * bakedLetterbox.top
+        let bottom = rect.height * bakedLetterbox.bottom
+        guard top + bottom < rect.height * 0.6 else { return rect }
+        return CGRect(x: rect.minX, y: rect.minY + top,
+                      width: rect.width, height: rect.height - top - bottom)
+    }
+
+    /// Height of a two-line cue at this size and style, measured, for the
+    /// Below Picture rest and the top clamp.
+    private var twoLineCache: (pointSize: CGFloat, style: CaptionStyle, height: CGFloat)?
+    private func twoLineHeight(pointSize: CGFloat) -> CGFloat {
+        if let cache = twoLineCache, cache.pointSize == pointSize, cache.style == style { return cache.height }
+        let probe = CaptionBoxView(body: .text("Hg\nHg"), style: style)
+        probe.apply(pointSize: pointSize)
+        let height = probe.fittingSize(maxWidth: .greatestFiniteMagnitude).height
+        twoLineCache = (pointSize, style, height)
+        return height
+    }
+
+    private func controlsFloor(in size: CGSize) -> CGFloat? {
+        controlsVisible ? SubtitleAdjustments.controlsFloor(pictureHeight: pictureRect(in: size).height) : nil
+    }
+
+    /// The lowest a POSITIONED cue may sit, as a distance from the bottom of
+    /// the container: on the picture (so a sign is not dropped into the
+    /// black bar), above the rail while it shows, and never inside the safe
+    /// inset. A floor only: a cue asking to sit higher keeps its position.
+    private func placementFloor(in size: CGSize) -> CGFloat {
+        let picture = pictureRect(in: size)
+        var base = max(CaptionBaseline.safeInset(container: size),
+                       max(0, size.height - picture.maxY) + picture.height * SubtitleAdjustments.bottomMarginFraction)
+        if let floor = controlsFloor(in: size) { base = max(base, floor) }
         return base
     }
 
-    /// Distance from the bottom of the CONTAINER to an UNPLACED cue: the shared
-    /// floor plus the user's Height stepper, which applies to the default band
-    /// only.
+    /// Distance from the bottom of the container to the band's bottom line,
+    /// shared by every cue in the band (see `CaptionBaseline`).
     private func bottomPadding(in size: CGSize) -> CGFloat {
-        max(0, placementFloor(in: size) + SubtitleAdjustments.heightOffset(forUnits: heightUnits))
+        CaptionBaseline.bottomInset(container: size,
+                                    picture: pictureRect(in: size),
+                                    placement: placement,
+                                    twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)),
+                                    heightOffset: SubtitleAdjustments.heightOffset(forUnits: heightUnits),
+                                    controlsFloor: controlsFloor(in: size))
+    }
+
+    /// Where the band would sit In Picture with no Position offset: the line
+    /// bitmap and libass cues were authored against, so they move by the
+    /// difference between it and the real band.
+    private func authoredBaseline(in size: CGSize) -> CGFloat {
+        CaptionBaseline.bottomInset(container: size,
+                                    picture: pictureRect(in: size),
+                                    placement: .inPicture,
+                                    twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)),
+                                    heightOffset: 0,
+                                    controlsFloor: controlsFloor(in: size))
+    }
+
+    /// The lowest Position value that still moves captions for the current
+    /// picture, so the stepper does not count presses that change nothing.
+    var lowestUsefulHeightUnits: Int {
+        let size = bounds.size
+        guard size.width > 0, size.height > 0 else { return -SubtitleAdjustments.heightUnitMax }
+        return CaptionBaseline.lowestUsefulUnits(container: size,
+                                                 picture: pictureRect(in: size),
+                                                 placement: placement,
+                                                 twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)))
     }
 
     /// Caption point size for this presentation, before per-cue styling.
@@ -458,13 +525,24 @@ final class CaptionOverlayView: UIView {
         // maps it onto the on-screen video rect. Multiplying by the full bounds
         // put PGS/DVB cues wrong on anything letterboxed: a 2.39:1 film
         // stretched them vertically and pushed them toward the black bar.
+        //
+        // A bitmap in the bottom quarter of the frame is dialogue: it moves
+        // with the band (Position, Below Picture) by the band's distance from
+        // where it was authored, and stays inside the safe inset.
+        let bandShift = authoredBaseline(in: size) - bottomPadding(in: size)
+        let safeBottom = size.height - CaptionBaseline.safeInset(container: size)
         for entry in bitmapCues {
-            entry.view.frame = CGRect(
+            var frame = CGRect(
                 x: rect.minX + entry.position.minX * rect.width,
                 y: rect.minY + entry.position.minY * rect.height,
                 width: entry.position.width * rect.width,
                 height: entry.position.height * rect.height
             )
+            if entry.position.maxY >= 0.75 {
+                frame.origin.y += bandShift
+                frame.origin.y = max(0, min(frame.origin.y, safeBottom - frame.height))
+            }
+            entry.view.frame = frame
         }
 
         let unplaced = textCues.filter { $0.placement == nil }
@@ -628,13 +706,10 @@ final class CaptionOverlayView: UIView {
         } else if row == 1 {
             centreY = rect.midY
         } else {
-            // The band's resting place, symmetric with the top band and the
-            // 10%/90% side anchors. `floor` still applies underneath it, so a
-            // letterboxed picture or a raised rail can push the cue higher —
-            // it is a floor, never a ceiling.
-            let band = rect.height * Metrics.bandEdgeFraction
-            let lowest = max(0, floor - letterbox)
-            centreY = rect.maxY - max(band, lowest) - fitted.height / 2
+            // The bottom band is the default band: same bottom line, same
+            // Position offset, so a teletext page and an unplaced cue cannot
+            // sit at two heights.
+            centreY = size.height - bottomPadding(in: size) - fitted.height / 2
         }
 
         box.frame = CGRect(x: originX.rounded(),
@@ -652,8 +727,9 @@ final class CaptionOverlayView: UIView {
     /// ponytail: the lift jumps on the next rendered frame instead of riding the rail's 0.25 s fade; interpolate linePosition in the display link if it reads as a snap on device.
     private func assLinePosition(in size: CGSize, rect: CGRect) -> Double {
         guard rect.height > 0 else { return 0 }
-        let resting = max(0, size.height - rect.maxY) + rect.height * SubtitleAdjustments.bottomMarginFraction
-        let lift = bottomPadding(in: size) - resting
+        let lift = bottomPadding(in: size) - CaptionBaseline.resting(
+            container: size, picture: pictureRect(in: size), placement: .inPicture,
+            twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)))
         return Double(min(max(lift / rect.height * 100, 0), 100))
     }
 

@@ -413,7 +413,10 @@ enum SettingsContent {
                                          })),
             SettingsRowItem(id: "subtitleStyle", title: "Subtitle Style",
                             kind: .cycle(value: { SubtitleStylePreset.selected.title },
-                                         next: { SubtitleStylePreset.selected = SubtitleStylePreset.selected.advanced(bySteps: 1) }))
+                                         next: { SubtitleStylePreset.selected = SubtitleStylePreset.selected.advanced(bySteps: 1) })),
+            SettingsRowItem(id: "subtitlePlacement", title: "Subtitle Placement",
+                            kind: .cycle(value: { SubtitlePlacement.current.title },
+                                         next: { SubtitlePlacement.current = SubtitlePlacement.current.toggled }))
         ]
     }
 

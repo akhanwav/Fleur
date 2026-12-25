@@ -366,8 +366,10 @@ final class UniversalPlayerViewModel: ObservableObject {
     /// Steps the height and persists it for this ratingKey. Applied to BOTH
     /// routes, same as the delay stepper, so it survives a mid-playback route
     /// change.
-    func adjustSubtitleHeight(bySteps steps: Int) {
-        SubtitleAdjustments.setHeightUnits(subtitleHeightUnits + steps,
+    /// `lowest` is the overlay's lowest useful value: past it captions are
+    /// already on the TV-safe edge and a press would only change the number.
+    func adjustSubtitleHeight(bySteps steps: Int, lowest: Int = -SubtitleAdjustments.heightUnitMax) {
+        SubtitleAdjustments.setHeightUnits(max(subtitleHeightUnits + steps, lowest),
                                            forMediaKey: subtitleMediaKey)
         subtitleHeightUnits = SubtitleAdjustments.heightUnits(forMediaKey: subtitleMediaKey)
     }
@@ -393,6 +395,69 @@ final class UniversalPlayerViewModel: ObservableObject {
         let value = SubtitleAdjustments.delay(forKey: subtitleMediaKey)
         aetherSubtitleModel.delaySeconds = value
         subtitleHeightUnits = SubtitleAdjustments.heightUnits(forMediaKey: subtitleMediaKey)
+        // Stream preparation runs more than once per file; only a new file
+        // starts detection over.
+        if letterboxFileKey != letterboxDetectedFile {
+            letterboxTask?.cancel()
+            letterboxTask = nil
+            letterboxDetectedFile = nil
+            bakedLetterbox = letterboxFileKey.flatMap(LetterboxCache.value(forKey:)) ?? .none
+        }
+    }
+
+    /// The playing copy's display size from Plex: coded dimensions, widened
+    /// to the display aspect ratio for an anamorphic file. `.zero` if unknown.
+    private var plexVideoSize: CGSize {
+        guard let media = metadata.Media?.first,
+              let width = media.width, let height = media.height, width > 0, height > 0 else { return .zero }
+        let coded = CGSize(width: width, height: height)
+        guard let ratio = media.aspectRatio, ratio > 0,
+              abs(ratio - coded.width / coded.height) / ratio > 0.05 else { return coded }
+        return CGSize(width: coded.height * ratio, height: coded.height)
+    }
+
+    // MARK: - Black bars baked into the picture
+
+    /// Black bars encoded into the playing file's frames, for Below Picture.
+    @Published private(set) var bakedLetterbox: BakedLetterbox = .none
+    private var letterboxTask: Task<Void, Never>?
+    /// The file detection last ran (or is running) for.
+    private var letterboxDetectedFile: String?
+
+    /// One entry per file: two copies of a title can be framed differently.
+    private var letterboxFileKey: String? {
+        guard case .plex = source, let partId = metadata.Media?.first?.Part?.first?.id else { return nil }
+        return "\(subtitleMediaKey):\(partId)"
+    }
+
+    /// Samples five frames once per file, a few seconds into playback, and
+    /// caches what they agree on. Aether only: the frames come from the
+    /// engine's scrub reader, which yields while playback is starved.
+    private func detectBakedLetterbox(using player: AetherPlayer) {
+        guard let key = letterboxFileKey, key != letterboxDetectedFile else { return }
+        letterboxDetectedFile = key
+        if let cached = LetterboxCache.value(forKey: key) {
+            bakedLetterbox = cached
+            return
+        }
+        letterboxTask = Task { @MainActor [weak self, weak player] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, let player, !Task.isCancelled else { return }
+            let total = self.duration
+            guard total > 120 else { return }
+            var judged: [BakedLetterbox] = []
+            var read = 0
+            for fraction in [0.15, 0.3, 0.45, 0.6, 0.75] {
+                guard !Task.isCancelled, self.aetherPlayer === player else { return }
+                guard let frame = await player.scrubFrame(atSeconds: total * fraction, maxWidth: 320) else { continue }
+                read += 1
+                if let bands = LetterboxDetector.bands(in: frame) { judged.append(bands) }
+            }
+            guard !Task.isCancelled, self.aetherPlayer === player, read >= 3 else { return }
+            let result = LetterboxDetector.combine(judged)
+            LetterboxCache.set(result, forKey: key)
+            self.bakedLetterbox = result
+        }
     }
 
     // MARK: - Audio sync (OSD stepper, one global value shared with Settings)
@@ -2582,6 +2647,7 @@ final class UniversalPlayerViewModel: ObservableObject {
                     self.upNextEpisodesLoaded = true
                     Task { await self.loadUpNextEpisodes() }
                 }
+                if state == .playing { self.detectBakedLetterbox(using: player) }
             }
             .store(in: &aetherCancellables)
 
@@ -2661,7 +2727,11 @@ final class UniversalPlayerViewModel: ObservableObject {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] size in
-                self?.videoSize = size
+                guard let self else { return }
+                // The engine reports AVPlayer's presentation size, which some
+                // items never deliver; the file's own dimensions keep the
+                // caption overlay measuring against the real picture.
+                self.videoSize = size.width > 0 && size.height > 0 ? size : self.plexVideoSize
             }
             .store(in: &aetherCancellables)
 
