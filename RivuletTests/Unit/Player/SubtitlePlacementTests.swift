@@ -362,3 +362,34 @@ final class CaptionCentredInBarTests: XCTestCase {
         XCTAssertLessThan(frame(.inPicture).maxY, picture.maxY)
     }
 }
+
+@MainActor
+final class CaptionCentredToleranceTests: XCTestCase {
+    /// Dune Part Two: a 2.39 picture with its bars in a 16:9 frame, the
+    /// Minimal margin, text at 90%. The two-line block is a hair taller than
+    /// the bar and must still be centred, not sent to the fallback.
+    func test_twoLinesAt90Percent_centreInA239BarWithMinimalMargin() throws {
+        let screen = CGSize(width: 1920, height: 1080)
+        let baked = BakedLetterbox(top: 0.12777777777777777, bottom: 0.12777777777777777)
+        let model = SubtitleModel()
+        let overlay = CaptionOverlayView(model: model, videoSize: CGSize(width: 3840, height: 2160))
+        overlay.frame = CGRect(origin: .zero, size: screen)
+        overlay.bakedLetterbox = baked
+        overlay.placement = .belowPicture
+        overlay.margin = .minimal
+        overlay.textSizeScale = 0.9
+        model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10,
+                                              body: .text("- My Lord.\n- Muad'Dib."), placement: nil)])
+        overlay.layoutIfNeeded()
+        let frame = try XCTUnwrap(overlay.subviews.first { !($0 is ASSOverlayView) }?.frame)
+
+        let picture = CGRect(x: 0, y: 1080 * baked.top, width: 1920, height: 1080 * (1 - baked.top - baked.bottom))
+        let gap = 1080 * CaptionBaseline.belowPictureGapFraction
+        let space = (1080 - 20) - (picture.maxY + gap)
+        XCTAssertGreaterThan(frame.height, space, "the case this guards: just taller than the bar")
+        XCTAssertNotNil(CaptionBaseline.centredInBar(container: screen, picture: picture, blockHeight: frame.height,
+                                                     heightOffset: 0, margin: .minimal))
+        XCTAssertLessThanOrEqual(frame.maxY, 1060.5, "never below the margin")
+        XCTAssertGreaterThanOrEqual(frame.minY, picture.maxY, "clear of the picture")
+    }
+}

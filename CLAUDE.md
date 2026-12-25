@@ -477,7 +477,8 @@ Key components:
 - **Below Picture centres the default band in the bar** while the rail is
   hidden (`CaptionBaseline.centredInBar`): between the picture's edge plus the
   gap and the margin, Position shifting the block. A block taller than that
-  space rests on `bottomInset`'s line as before. In Picture stays bottom-anchored.
+  space (by more than `centredFitTolerance`, 2 pt) rests on `bottomInset`'s line
+  as before. In Picture stays bottom-anchored.
 - **Subtitle brightness is saved twice, for HDR/Dolby Vision and for SDR**
   (`SubtitleBrightness`, 50-100%, Settings and Quick Adjust). It dims text
   captions only: the text and any light edge colour, never a black outline,

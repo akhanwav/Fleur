@@ -189,6 +189,9 @@ enum CaptionBaseline {
     /// a distance from the container's bottom, like `bottomInset`, with the
     /// Position offset applied and clamped to the safe area. Nil when the
     /// block is taller than the bar, which keeps `bottomInset`'s rest.
+    /// How far a block may overshoot the bar and still be centred in it.
+    static let centredFitTolerance: CGFloat = 2
+
     static func centredInBar(container: CGSize,
                              picture: CGRect,
                              blockHeight: CGFloat,
@@ -198,7 +201,10 @@ enum CaptionBaseline {
         let top = picture.maxY + container.height * belowPictureGapFraction
         let floorY = container.height - lowest
         let space = floorY - top
-        guard blockHeight > 0, space >= blockHeight else { return nil }
+        // A couple of points of slack: on a 2.39 film with the Minimal margin
+        // a two-line cue at 90% overshoots the bar by under a tenth of a
+        // point, and falling back for that reads as a different rule.
+        guard blockHeight > 0, space + centredFitTolerance >= blockHeight else { return nil }
         let centred = (space - blockHeight) / 2 + lowest
         let highest = max(lowest, container.height - lowest - blockHeight)
         return min(max(centred + heightOffset, lowest), highest)
