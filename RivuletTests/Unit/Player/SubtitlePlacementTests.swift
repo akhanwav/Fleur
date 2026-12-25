@@ -159,3 +159,25 @@ final class CaptionWidthTests: XCTestCase {
         XCTAssertEqual(CaptionBoxView.balanced(text, width: 1000).string, text.string)
     }
 }
+
+@MainActor
+final class CaptionMergeTests: XCTestCase {
+    private func text(_ s: String) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [.font: UIFont.systemFont(ofSize: 42)])
+    }
+
+    func test_threeAuthoredLines_rejoinIntoTheMostEvenPair() {
+        let merged = CaptionBoxView.balanced(text("You take all your pain\nand humiliation,\nchannel it into your work,"), width: 1600)
+        XCTAssertEqual(merged.string, "You take all your pain and humiliation,\nchannel it into your work,")
+    }
+
+    func test_speakerDashes_areNeverJoined() {
+        let s = "- Who's there?\n- Me.\n- Who?"
+        XCTAssertEqual(CaptionBoxView.balanced(text(s), width: 1600).string, s)
+    }
+
+    func test_twoAuthoredLines_stayAsWritten() {
+        let s = "I'm trying to tell you\nwhat acting can do for you."
+        XCTAssertEqual(CaptionBoxView.balanced(text(s), width: 1600).string, s)
+    }
+}

@@ -464,7 +464,9 @@ Key components:
 - **A centred caption is up to 85% of the screen wide** (`bandMaxWidthFraction`),
   measured against the screen, never the picture. The author's line breaks stay; a
   line wider than that wraps into lines of about equal length
-  (`CaptionBoxView.balanced`). ASS lines are not balanced.
+  (`CaptionBoxView.balanced`). A cue authored in three or more lines rejoins at
+  its own breaks into the most even two that fit (`mergedToTwoLines`), never
+  across a speaker dash. ASS lines are not balanced.
 - **ASS/SSA renders through libass**, inside `CaptionOverlayView` as `ASSOverlayView`
   (one caption renderer, now with a libass layer). VOD loads with
   `preserveASSMarkup: true`, so an ASS track's cues arrive as raw event lines

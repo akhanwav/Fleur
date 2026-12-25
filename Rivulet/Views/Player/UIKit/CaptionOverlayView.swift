@@ -881,12 +881,14 @@ final class CaptionBoxView: UIView {
 
     /// `text` with a line break added wherever one of the author's lines is
     /// wider than `width`, splitting it into lines of about equal length
-    /// rather than a full line and a stub. The author's own breaks stay; a
-    /// line that fits is left alone.
+    /// rather than a full line and a stub. The author's own breaks stay (a
+    /// cue of three or more lines first rejoins to two, `mergedToTwoLines`);
+    /// a line that fits is left alone.
     static func balanced(_ text: NSAttributedString, width: CGFloat) -> NSAttributedString {
         // A point of slack: CoreText picks the breaks, TextKit measures the box.
         let limit = width - 2
         guard limit > 0 else { return text }
+        let text = mergedToTwoLines(text, limit: limit)
         let string = text.string as NSString
         var starts: [Int] = []
         var lineStart = 0
@@ -908,6 +910,55 @@ final class CaptionBoxView: UIView {
             } else {
                 result.insert(NSAttributedString(string: "\n", attributes: text.attributes(at: start, effectiveRange: nil)), at: start)
             }
+        }
+        return result
+    }
+
+    /// A cue the author broke into three or more lines, rejoined at its own
+    /// breaks into the two most even lines that fit `limit`. Captions are
+    /// read in at most two lines; some files break every few words, which
+    /// stacked a short sentence three high into the picture. A break before
+    /// a speaker's dash is never joined, and a cue no pair fits is left alone.
+    static func mergedToTwoLines(_ text: NSAttributedString, limit: CGFloat) -> NSAttributedString {
+        let string = text.string as NSString
+        var breaks: [Int] = []
+        var search = NSRange(location: 0, length: string.length)
+        while true {
+            let found = string.range(of: "\n", range: search)
+            guard found.location != NSNotFound else { break }
+            breaks.append(found.location)
+            search = NSRange(location: found.location + 1, length: string.length - found.location - 1)
+        }
+        guard breaks.count >= 2 else { return text }
+        let dashes = CharacterSet(charactersIn: "-\u{2010}\u{2013}\u{2014}")
+        func startsSpeaker(after newline: Int) -> Bool {
+            let next = string.substring(from: newline + 1).trimmingCharacters(in: .whitespaces)
+            return next.unicodeScalars.first.map(dashes.contains) ?? false
+        }
+        func joined(_ range: NSRange) -> NSAttributedString {
+            let line = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
+            line.mutableString.replaceOccurrences(of: "\n", with: " ", options: [],
+                                                  range: NSRange(location: 0, length: line.length))
+            return line
+        }
+        func width(_ line: NSAttributedString) -> CGFloat {
+            ceil(line.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+                                   options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).width)
+        }
+        var best: (keep: Int, widest: CGFloat)?
+        for keep in breaks {
+            let others = breaks.filter { $0 != keep }
+            guard !others.contains(where: startsSpeaker(after:)) else { continue }
+            let top = joined(NSRange(location: 0, length: keep))
+            let bottom = joined(NSRange(location: keep + 1, length: string.length - keep - 1))
+            let widest = max(width(top), width(bottom))
+            guard widest <= limit else { continue }
+            if best.map({ widest < $0.widest }) ?? true { best = (keep, widest) }
+        }
+        guard let keep = best?.keep else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        for newline in breaks.reversed() where newline != keep {
+            result.replaceCharacters(in: NSRange(location: newline, length: 1), with: " ")
         }
         return result
     }
