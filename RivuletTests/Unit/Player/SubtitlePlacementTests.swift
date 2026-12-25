@@ -240,3 +240,68 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertEqual(b, 0.6, accuracy: 0.02)
     }
 }
+
+// MARK: - Size and margin
+
+@MainActor
+final class SubtitleSizeAndMarginTests: XCTestCase {
+    private let screen = CGSize(width: 1920, height: 1080)
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: SubtitleSize.settingKey)
+        UserDefaults.standard.removeObject(forKey: SubtitleMargin.settingKey)
+        super.tearDown()
+    }
+
+    func test_sizeSteps() {
+        UserDefaults.standard.removeObject(forKey: SubtitleSize.settingKey)
+        XCTAssertEqual(SubtitleSize.percent, 100)
+        XCTAssertEqual(SubtitleSize.stepped(100, by: -4), 70)
+        XCTAssertEqual(SubtitleSize.stepped(140, by: 3), 150)
+        XCTAssertEqual(SubtitleSize.cycled(150), 70)
+        XCTAssertEqual(SubtitleSize.cycled(90), 100)
+    }
+
+    func test_minimalMargin_lowersTheSafeEdgeAndBelowPicture() {
+        let picture = CGRect(x: 0, y: (1080 - 803.0) / 2, width: 1920, height: 803)   // 2.39, bar ~138
+        XCTAssertEqual(CaptionBaseline.safeInset(container: screen, margin: .minimal), 20, accuracy: 0.01)
+        let standard = CaptionBaseline.bottomInset(container: screen, picture: picture, placement: .belowPicture,
+                                                   twoLineHeight: 107, heightOffset: 0, controlsFloor: nil)
+        let minimal = CaptionBaseline.bottomInset(container: screen, picture: picture, placement: .belowPicture,
+                                                  twoLineHeight: 107, heightOffset: 0, controlsFloor: nil,
+                                                  margin: .minimal)
+        XCTAssertEqual(standard, 60, accuracy: 0.01)
+        XCTAssertLessThan(minimal, standard)
+        XCTAssertGreaterThanOrEqual(minimal, 20)
+        // Position can go down to the minimal edge.
+        XCTAssertEqual(CaptionBaseline.bottomInset(container: screen, picture: picture, placement: .belowPicture,
+                                                   twoLineHeight: 107, heightOffset: -100, controlsFloor: nil,
+                                                   margin: .minimal), 20, accuracy: 0.01)
+    }
+
+    private func frame(scale: CGFloat, margin: SubtitleMargin) -> CGRect {
+        let model = SubtitleModel()
+        let overlay = CaptionOverlayView(model: model, videoSize: CGSize(width: 1920, height: 1080))
+        overlay.frame = CGRect(origin: .zero, size: screen)
+        overlay.bakedLetterbox = BakedLetterbox(top: 0.128, bottom: 0.128)
+        overlay.placement = .belowPicture
+        overlay.margin = margin
+        overlay.textSizeScale = scale
+        model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10,
+                                              body: .text("Two lines\nof dialogue"), placement: nil)])
+        overlay.layoutIfNeeded()
+        return overlay.subviews.first { !($0 is ASSOverlayView) }?.frame ?? .zero
+    }
+
+    func test_overlay_sizeAndMarginMoveTheTwoLineCueOffThePicture() {
+        let pictureBottom = 1080 - 1080 * 0.128
+        let standard = frame(scale: 1, margin: .standard)
+        let minimal = frame(scale: 1, margin: .minimal)
+        let small = frame(scale: 0.9, margin: .minimal)
+        XCTAssertEqual(standard.maxY, 1020, accuracy: 0.5)
+        XCTAssertEqual(minimal.maxY, 1060, accuracy: 0.5)
+        XCTAssertLessThan(small.height, minimal.height)
+        XCTAssertLessThan(standard.minY, pictureBottom, "standard reaches into a 2.39 picture")
+        XCTAssertGreaterThan(small.minY, minimal.minY)
+    }
+}

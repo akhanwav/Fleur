@@ -184,12 +184,13 @@ final class SettingsLeftPanelView: UIView {
         }
     }
 
-    /// Shows the sample caption while a brightness row has focus.
+    /// Shows the sample caption while a brightness or size row has focus.
     private func refreshCaptionPreview() {
-        let hdr: Bool
+        let brightness: Int, scale: CGFloat
         switch shownId {
-        case SubtitleBrightness.sdrKey?: hdr = false
-        case SubtitleBrightness.hdrKey?: hdr = true
+        case SubtitleBrightness.sdrKey?: (brightness, scale) = (SubtitleBrightness.percent(hdr: false), 1)
+        case SubtitleBrightness.hdrKey?: (brightness, scale) = (SubtitleBrightness.percent(hdr: true), 1)
+        case SubtitleSize.settingKey?: (brightness, scale) = (100, CGFloat(SubtitleSize.percent) / 100)
         default:
             captionPreview.isHidden = true
             iconView.isHidden = false
@@ -198,8 +199,9 @@ final class SettingsLeftPanelView: UIView {
         previewBox?.removeFromSuperview()
         let box = CaptionBoxView(body: .text(CaptionOverlayView.previewText),
                                  style: SubtitleStylePreset.effectiveStyle,
-                                 brightness: CGFloat(SubtitleBrightness.percent(hdr: hdr)) / 100)
-        box.apply(pointSize: 40)
+                                 brightness: CGFloat(brightness) / 100,
+                                 sizeScale: scale)
+        box.apply(pointSize: 36)
         let size = box.fittingSize(maxWidth: 500)
         box.frame = CGRect(x: ((540 - size.width) / 2).rounded(), y: ((540 - size.height) / 2).rounded(),
                            width: size.width, height: size.height)

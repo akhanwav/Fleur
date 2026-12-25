@@ -115,6 +115,23 @@ final class CaptionOverlayView: UIView {
         }
     }
 
+    /// Text captions' size on top of the system caption size, 0.7...1.5
+    /// (`SubtitleSize`). Image subtitles and libass keep theirs.
+    var textSizeScale: CGFloat = CGFloat(SubtitleSize.percent) / 100 {
+        didSet {
+            guard textSizeScale != oldValue else { return }
+            rebuildCueViews()
+        }
+    }
+
+    /// How near the bottom edge the band may sit (Settings).
+    var margin: SubtitleMargin = SubtitleMargin.current {
+        didSet {
+            guard margin != oldValue else { return }
+            setNeedsLayout()
+        }
+    }
+
     /// While set, a sample caption shows when no text cue is on screen, so a
     /// style change (brightness) is visible the moment it is made.
     private var previewUntil: Date?
@@ -434,13 +451,15 @@ final class CaptionOverlayView: UIView {
                 let box = CaptionBoxView(body: cue.body,
                                          style: style,
                                          alignment: Self.lineAlignment(for: cue.placement),
-                                         brightness: textBrightness)
+                                         brightness: textBrightness,
+                                         sizeScale: textSizeScale)
                 addSubview(box)
                 textCues.append((box, cue.placement))
             }
         }
         if !isHidden, textCues.isEmpty, let until = previewUntil, until > Date() {
-            let box = CaptionBoxView(body: .text(Self.previewText), style: style, brightness: textBrightness)
+            let box = CaptionBoxView(body: .text(Self.previewText), style: style,
+                                     brightness: textBrightness, sizeScale: textSizeScale)
             addSubview(box)
             textCues.append((box, nil))
         }
@@ -480,13 +499,15 @@ final class CaptionOverlayView: UIView {
 
     /// Height of a two-line cue at this size and style, measured, for the
     /// Below Picture rest and the top clamp.
-    private var twoLineCache: (pointSize: CGFloat, style: CaptionStyle, height: CGFloat)?
-    private func twoLineHeight(pointSize: CGFloat) -> CGFloat {
-        if let cache = twoLineCache, cache.pointSize == pointSize, cache.style == style { return cache.height }
-        let probe = CaptionBoxView(body: .text("Hg\nHg"), style: style)
+    /// `scale` is the text size setting for text captions, 1 for the lines
+    /// bitmap and libass cues follow, which keep their own size.
+    private var twoLineCache: [CGFloat: (pointSize: CGFloat, style: CaptionStyle, height: CGFloat)] = [:]
+    private func twoLineHeight(pointSize: CGFloat, scale: CGFloat = 1) -> CGFloat {
+        if let cache = twoLineCache[scale], cache.pointSize == pointSize, cache.style == style { return cache.height }
+        let probe = CaptionBoxView(body: .text("Hg\nHg"), style: style, sizeScale: scale)
         probe.apply(pointSize: pointSize)
         let height = probe.fittingSize(maxWidth: .greatestFiniteMagnitude).height
-        twoLineCache = (pointSize, style, height)
+        twoLineCache[scale] = (pointSize, style, height)
         return height
     }
 
@@ -500,7 +521,7 @@ final class CaptionOverlayView: UIView {
     /// inset. A floor only: a cue asking to sit higher keeps its position.
     private func placementFloor(in size: CGSize) -> CGFloat {
         let picture = pictureRect(in: size)
-        var base = max(CaptionBaseline.safeInset(container: size),
+        var base = max(CaptionBaseline.safeInset(container: size, margin: margin),
                        max(0, size.height - picture.maxY) + picture.height * SubtitleAdjustments.bottomMarginFraction)
         if let floor = controlsFloor(in: size) { base = max(base, floor) }
         return base
@@ -508,13 +529,17 @@ final class CaptionOverlayView: UIView {
 
     /// Distance from the bottom of the container to the band's bottom line,
     /// shared by every cue in the band (see `CaptionBaseline`).
-    private func bottomPadding(in size: CGSize) -> CGFloat {
+    /// `forText` false gives the line bitmap and libass cues follow: the same
+    /// rule measured at their own size, which the Size setting leaves alone.
+    private func bottomPadding(in size: CGSize, forText: Bool = true) -> CGFloat {
         CaptionBaseline.bottomInset(container: size,
                                     picture: pictureRect(in: size),
                                     placement: placement,
-                                    twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)),
+                                    twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size),
+                                                                 scale: forText ? textSizeScale : 1),
                                     heightOffset: SubtitleAdjustments.heightOffset(forUnits: heightUnits),
-                                    controlsFloor: controlsFloor(in: size))
+                                    controlsFloor: controlsFloor(in: size),
+                                    margin: margin)
     }
 
     /// Where the band would sit In Picture with no Position offset: the line
@@ -526,7 +551,8 @@ final class CaptionOverlayView: UIView {
                                     placement: .inPicture,
                                     twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)),
                                     heightOffset: 0,
-                                    controlsFloor: controlsFloor(in: size))
+                                    controlsFloor: controlsFloor(in: size),
+                                    margin: margin)
     }
 
     /// The lowest Position value that still moves captions for the current
@@ -537,7 +563,9 @@ final class CaptionOverlayView: UIView {
         return CaptionBaseline.lowestUsefulUnits(container: size,
                                                  picture: pictureRect(in: size),
                                                  placement: placement,
-                                                 twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)))
+                                                 twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size),
+                                                                              scale: textSizeScale),
+                                                 margin: margin)
     }
 
     /// Caption point size for this presentation, before per-cue styling.
@@ -569,8 +597,8 @@ final class CaptionOverlayView: UIView {
         // A bitmap in the bottom quarter of the frame is dialogue: it moves
         // with the band (Position, Below Picture) by the band's distance from
         // where it was authored, and stays inside the safe inset.
-        let bandShift = authoredBaseline(in: size) - bottomPadding(in: size)
-        let safeBottom = size.height - CaptionBaseline.safeInset(container: size)
+        let bandShift = authoredBaseline(in: size) - bottomPadding(in: size, forText: false)
+        let safeBottom = size.height - CaptionBaseline.safeInset(container: size, margin: margin)
         for entry in bitmapCues {
             var frame = CGRect(
                 x: rect.minX + entry.position.minX * rect.width,
@@ -771,9 +799,9 @@ final class CaptionOverlayView: UIView {
     /// ponytail: the lift jumps on the next rendered frame instead of riding the rail's 0.25 s fade; interpolate linePosition in the display link if it reads as a snap on device.
     private func assLinePosition(in size: CGSize, rect: CGRect) -> Double {
         guard rect.height > 0 else { return 0 }
-        let lift = bottomPadding(in: size) - CaptionBaseline.resting(
+        let lift = bottomPadding(in: size, forText: false) - CaptionBaseline.resting(
             container: size, picture: pictureRect(in: size), placement: .inPicture,
-            twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)))
+            twoLineHeight: twoLineHeight(pointSize: baseFontSize(in: size)), margin: margin)
         return Double(min(max(lift / rect.height * 100, 0), 100))
     }
 
@@ -841,13 +869,18 @@ final class CaptionBoxView: UIView {
     /// are, so the caption keeps its contrast. ASS lines pass 1.
     private let brightness: CGFloat
 
+    /// The Size setting, applied to every point size this box is given. ASS
+    /// lines pass 1.
+    private let sizeScale: CGFloat
+
     init(body: AetherSubtitleCue.Body, style: CaptionStyle, alignment: NSTextAlignment = .center,
-         balancesLines: Bool = true, brightness: CGFloat = 1) {
+         balancesLines: Bool = true, brightness: CGFloat = 1, sizeScale: CGFloat = 1) {
         self.body = body
         self.style = style
         self.alignment = alignment
         self.balancesLines = balancesLines
         self.brightness = brightness
+        self.sizeScale = sizeScale
         super.init(frame: .zero)
 
         isUserInteractionEnabled = false
@@ -867,6 +900,7 @@ final class CaptionBoxView: UIView {
 
     /// Builds the attributed string and box chrome for a concrete point size.
     func apply(pointSize: CGFloat) {
+        let pointSize = pointSize * sizeScale
         guard pointSize != appliedPointSize else { return }
         appliedPointSize = pointSize
 

@@ -1925,8 +1925,8 @@ class PlayerContainerViewController: UIViewController {
             onSelect: { _ in })
     }
 
-    /// Style (cycling, with live preview), Brightness (live preview), Delay,
-    /// Placement, Position.
+    /// Style (cycling, with live preview), Size and Brightness (live preview),
+    /// Delay, Placement, Position.
     private func subtitlesTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> CardTrackListView {
         CardTrackListView(
             header: "Subtitles", rows: [],
@@ -1941,6 +1941,16 @@ class PlayerContainerViewController: UIViewController {
                     },
                     usesArrowKeys: true,
                     onUpAtStart: onUpAtStart),
+                // One global value, like Style.
+                CardStepperConfig(
+                    title: "Size",
+                    value: { SubtitleSize.formatted(SubtitleSize.percent) },
+                    onStep: { [weak self] step in
+                        SubtitleSize.percent = SubtitleSize.stepped(SubtitleSize.percent, by: step)
+                        self?.captionOverlay?.textSizeScale = CGFloat(SubtitleSize.percent) / 100
+                        self?.captionOverlay?.showPreview()
+                    },
+                    usesArrowKeys: true),
                 // Saved for HDR and SDR apart; the value is this title's.
                 CardStepperConfig(
                     title: "Brightness",

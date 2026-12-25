@@ -44,6 +44,73 @@ enum SubtitlePlacement: String, CaseIterable {
     var toggled: SubtitlePlacement { self == .belowPicture ? .inPicture : .belowPicture }
 }
 
+// MARK: - Margin
+
+/// How close captions may come to the screen's bottom edge. Standard keeps
+/// tvOS's title-safe inset, which a TV that overscans crops into; Minimal is
+/// for a TV set to show the whole picture (Just Scan, Screen Fit), where the
+/// inset only wastes the black bar under a widescreen film.
+enum SubtitleMargin: String, CaseIterable {
+    case standard
+    case minimal
+
+    static let settingKey = "subtitleMargin"
+
+    static var current: SubtitleMargin {
+        get { UserDefaults.standard.string(forKey: settingKey).flatMap(Self.init(rawValue:)) ?? .standard }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: settingKey) }
+    }
+
+    var title: String {
+        switch self {
+        case .standard: return "Standard"
+        case .minimal: return "Minimal"
+        }
+    }
+
+    var toggled: SubtitleMargin { self == .standard ? .minimal : .standard }
+
+    /// The inset as a fraction of the screen height: 60 pt or 20 pt of 1080.
+    var verticalFraction: CGFloat {
+        switch self {
+        case .standard: return 60.0 / 1080
+        case .minimal: return 20.0 / 1080
+        }
+    }
+}
+
+// MARK: - Size
+
+/// Text caption size on top of the system caption size, one global value.
+/// Image subtitles (PGS) and libass keep their own size.
+enum SubtitleSize {
+    static let minimum = 70
+    static let maximum = 150
+    static let step = 10
+    static let settingKey = "subtitleSizePercent"
+
+    static var percent: Int {
+        get {
+            let defaults = UserDefaults.standard
+            guard defaults.object(forKey: settingKey) != nil else { return 100 }
+            return clamped(defaults.integer(forKey: settingKey))
+        }
+        set { UserDefaults.standard.set(clamped(newValue), forKey: settingKey) }
+    }
+
+    static func stepped(_ percent: Int, by steps: Int) -> Int { clamped(percent + steps * step) }
+
+    static func clamped(_ percent: Int) -> Int {
+        let snapped = Int((Double(percent) / Double(step)).rounded()) * step
+        return min(max(snapped, minimum), maximum)
+    }
+
+    /// Settings' cycle: up to 150%, then round to 70%.
+    static func cycled(_ percent: Int) -> Int { percent >= maximum ? minimum : stepped(percent, by: 1) }
+
+    static func formatted(_ percent: Int) -> String { "\(percent)%" }
+}
+
 // MARK: - Black bars in the picture itself
 
 /// Black bands encoded into the video frame (a 2.39:1 film mastered at
@@ -63,13 +130,14 @@ enum CaptionBaseline {
     /// tvOS's title-safe inset at the top and bottom of a 1080 pt screen. A TV
     /// that overscans crops into this band, which is what hid one-line cues
     /// and cut two-line ones in half when Position pushed them to the edge.
-    static let safeVerticalFraction: CGFloat = 60.0 / 1080
+    /// The Standard margin; Minimal uses `SubtitleMargin.minimal`'s.
+    static let safeVerticalFraction: CGFloat = SubtitleMargin.standard.verticalFraction
 
     /// Gap between the picture's bottom edge and a two-line caption under it.
     static let belowPictureGapFraction: CGFloat = 0.02
 
-    static func safeInset(container: CGSize) -> CGFloat {
-        container.height * safeVerticalFraction
+    static func safeInset(container: CGSize, margin: SubtitleMargin = .standard) -> CGFloat {
+        container.height * margin.verticalFraction
     }
 
     /// Distance from the container's bottom to the caption band's bottom
@@ -84,8 +152,9 @@ enum CaptionBaseline {
     static func resting(container: CGSize,
                         picture: CGRect,
                         placement: SubtitlePlacement,
-                        twoLineHeight: CGFloat) -> CGFloat {
-        let lowest = safeInset(container: container)
+                        twoLineHeight: CGFloat,
+                        margin: SubtitleMargin = .standard) -> CGFloat {
+        let lowest = safeInset(container: container, margin: margin)
         let bar = max(0, container.height - picture.maxY)
         switch placement {
         case .inPicture:
@@ -103,11 +172,12 @@ enum CaptionBaseline {
                             placement: SubtitlePlacement,
                             twoLineHeight: CGFloat,
                             heightOffset: CGFloat,
-                            controlsFloor: CGFloat?) -> CGFloat {
-        let lowest = safeInset(container: container)
+                            controlsFloor: CGFloat?,
+                            margin: SubtitleMargin = .standard) -> CGFloat {
+        let lowest = safeInset(container: container, margin: margin)
         let highest = max(lowest, container.height - lowest - twoLineHeight)
         let base = resting(container: container, picture: picture,
-                           placement: placement, twoLineHeight: twoLineHeight)
+                           placement: placement, twoLineHeight: twoLineHeight, margin: margin)
         var inset = min(max(base + heightOffset, lowest), highest)
         if let controlsFloor { inset = max(inset, controlsFloor) }
         return inset
@@ -119,10 +189,11 @@ enum CaptionBaseline {
     static func lowestUsefulUnits(container: CGSize,
                                   picture: CGRect,
                                   placement: SubtitlePlacement,
-                                  twoLineHeight: CGFloat) -> Int {
+                                  twoLineHeight: CGFloat,
+                                  margin: SubtitleMargin = .standard) -> Int {
         let room = resting(container: container, picture: picture,
-                           placement: placement, twoLineHeight: twoLineHeight)
-            - safeInset(container: container)
+                           placement: placement, twoLineHeight: twoLineHeight, margin: margin)
+            - safeInset(container: container, margin: margin)
         let units = Int((max(0, room) / SubtitleAdjustments.heightUnitPt).rounded(.up))
         return -min(units, SubtitleAdjustments.heightUnitMax)
     }

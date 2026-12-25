@@ -417,8 +417,14 @@ enum SettingsContent {
             SettingsRowItem(id: "subtitlePlacement", title: "Subtitle Placement",
                             kind: .cycle(value: { SubtitlePlacement.current.title },
                                          next: { SubtitlePlacement.current = SubtitlePlacement.current.toggled })),
+            SettingsRowItem(id: SubtitleSize.settingKey, title: "Subtitle Size",
+                            kind: .cycle(value: { SubtitleSize.formatted(SubtitleSize.percent) },
+                                         next: { SubtitleSize.percent = SubtitleSize.cycled(SubtitleSize.percent) })),
             brightnessRow(hdr: false),
-            brightnessRow(hdr: true)
+            brightnessRow(hdr: true),
+            SettingsRowItem(id: SubtitleMargin.settingKey, title: "Subtitle Margin",
+                            kind: .cycle(value: { SubtitleMargin.current.title },
+                                         next: { SubtitleMargin.current = SubtitleMargin.current.toggled }))
         ]
     }
 

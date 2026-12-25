@@ -467,6 +467,13 @@ Key components:
   (`CaptionBoxView.balanced`). A cue authored in three or more lines rejoins at
   its own breaks into the most even two that fit (`mergedToTwoLines`), never
   across a speaker dash. ASS lines are not balanced.
+- **Subtitle Size (70-150%, global) and Subtitle Margin (Standard 60 pt, Minimal
+  20 pt) are Settings; Size is also in Quick Adjust.** Size scales text captions
+  only (`CaptionBoxView.sizeScale`); bitmap and libass cues follow the band
+  measured at 1x (`bottomPadding(forText: false)`). Margin replaces the TV-safe
+  inset everywhere the band, Below Picture and Position read it. Minimal is for
+  TVs showing the full picture: a 2.39 film's ~138 pt bar holds a two-line cue
+  only there.
 - **Subtitle brightness is saved twice, for HDR/Dolby Vision and for SDR**
   (`SubtitleBrightness`, 50-100%, Settings and Quick Adjust). It dims text
   captions only: the text and any light edge colour, never a black outline,

@@ -195,6 +195,14 @@ enum SettingsDescriptorStore {
             icon: "rectangle.bottomhalf.inset.filled",
             description: "Where subtitles sit on a widescreen film. Below Picture puts them in the black bar under the picture, including bars that are part of the video itself. In Picture keeps them on the image. Without a bar, both look the same."
         ),
+        "subtitleSizePercent": SettingDescriptor(
+            icon: "textformat.size",
+            description: "Text subtitle size, on top of the size in Accessibility settings. Image subtitles and styled ASS subtitles keep their own size. The player's Subtitles panel changes this too."
+        ),
+        "subtitleMargin": SettingDescriptor(
+            icon: "arrow.down.to.line",
+            description: "How close subtitles may come to the bottom of the screen. Standard keeps them clear of the edge most TVs crop. Use Minimal only if your TV is set to show the full picture (Just Scan or Screen Fit), or subtitles near the edge may be cut off."
+        ),
         "subtitleBrightnessSDR": SettingDescriptor(
             icon: "sun.min",
             description: "How bright text subtitles are on SDR titles. Lower it if white subtitles feel too bright. Image subtitles and styled ASS subtitles keep their own colours. The player's Subtitles panel changes this too."
