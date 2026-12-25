@@ -2295,6 +2295,8 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             // Height is sticky per channel, like the delay stepper.
             heightUnits: subtitleHeightUnits
         )
+        // Broadcast captions are SDR text.
+        overlay.textBrightness = CGFloat(SubtitleBrightness.percent(hdr: false)) / 100
         // Added here, below the chrome — see the call site in viewDidLoad.
         view.addSubview(overlay)
         overlay.frame = view.bounds

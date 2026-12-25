@@ -467,6 +467,11 @@ Key components:
   (`CaptionBoxView.balanced`). A cue authored in three or more lines rejoins at
   its own breaks into the most even two that fit (`mergedToTwoLines`), never
   across a speaker dash. ASS lines are not balanced.
+- **Subtitle brightness is saved twice, for HDR/Dolby Vision and for SDR**
+  (`SubtitleBrightness`, 50-100%, Settings and Quick Adjust). It dims text
+  captions only: the text and any light edge colour, never a black outline,
+  shadow or the box. PGS and libass keep their colours. The playback's range is
+  `UniversalPlayerViewModel.isHDRPlayback` (a quality step is SDR).
 - **ASS/SSA renders through libass**, inside `CaptionOverlayView` as `ASSOverlayView`
   (one caption renderer, now with a libass layer). VOD loads with
   `preserveASSMarkup: true`, so an ASS track's cues arrive as raw event lines
@@ -530,7 +535,9 @@ most servers and fails on the ones behind a raw-IP or private certificate (#314,
   <server>", no Try Again, Ways to Watch when another copy exists). Either way
   it posts `.plexDataNeedsRefresh` so lists drop the old address. Sentry gets a
   warning breadcrumb (`playback.file_missing`), never an error event: a file
-  gone from a server is not an app bug.
+  gone from a server is not an app bug. That holds when the transcode fallback
+  is what fails: a failed preflight asks for the file once
+  (`preflightFailureOrMissingFile`), and a 404 there is `fileUnavailable` too.
 - **A server that is gone says so.** The preflight stops after two connection
   failures, or 503 on all eight polls, and an Aether 503 skips the fallback:
   `PlayerError.serverUnavailableMessage`, not "taking too long".
@@ -1424,8 +1431,9 @@ Sentry drop spans server-side (biasing the named measurements, not just thinning
 them). Add new measured transaction names to the sampler's 1.0 branch; do not
 restore a flat 1.0. Start transactions through `SentryBridge.startTransaction`,
 which no-ops until the SDK starts (no DSN, no SDK). The SDK never starts under XCTest
-(`SentryStartup` checks `XCTestConfigurationFilePath`), so test runs send nothing. tvOS Debug builds report
-too, under environment `debug`.
+(`SentryStartup` checks `XCTestConfigurationFilePath`) or in the simulator
+(`SIMULATOR_DEVICE_NAME`), so test runs send nothing. tvOS Debug builds on a
+device report too, under environment `debug`.
 
 **Never send stream URLs to Sentry.** Xtream-style IPTV paths embed credentials
 (`/live/user/pass/id.ts`) and Plex URLs carry tokens. Derive a category and send

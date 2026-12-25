@@ -195,6 +195,14 @@ enum SettingsDescriptorStore {
             icon: "rectangle.bottomhalf.inset.filled",
             description: "Where subtitles sit on a widescreen film. Below Picture puts them in the black bar under the picture, including bars that are part of the video itself. In Picture keeps them on the image. Without a bar, both look the same."
         ),
+        "subtitleBrightnessSDR": SettingDescriptor(
+            icon: "sun.min",
+            description: "How bright text subtitles are on SDR titles. Lower it if white subtitles feel too bright. Image subtitles and styled ASS subtitles keep their own colours. The player's Subtitles panel changes this too."
+        ),
+        "subtitleBrightnessHDR": SettingDescriptor(
+            icon: "sun.min",
+            description: "How bright text subtitles are on HDR and Dolby Vision titles, set apart from SDR, where white subtitles can glare. Image subtitles and styled ASS subtitles keep their own colours. The player's Subtitles panel changes this too."
+        ),
         "autoplayLimit": SettingDescriptor(
             icon: "moon.zzz",
             description: "After this many episodes play in a row, the next one waits for you instead of starting on its own."

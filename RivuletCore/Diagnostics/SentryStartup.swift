@@ -45,6 +45,10 @@ public enum SentryStartup {
         // issue tagged `debug`. XCTest sets this variable in the host process;
         // Debug runs from Xcode do not, and keep reporting.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        // Nor from the simulator: test runs there play against real servers
+        // and reported their failures (a deleted file's transcode) as issues.
+        // The simulator sets this in every app process; a device never does.
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == nil else { return }
         // Before the SDK reads its state from the run that ended.
         let reinstalled = InstallStamp.changedSinceLastLaunch()
         SentrySDK.start { options in

@@ -1412,6 +1412,22 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         return status >= 500 || status == 404 ? false : nil
     }
 
+    /// True only when the server answers 404 for a part's file: the file is
+    /// gone, so its transcoder cannot read it either. Any other answer, or
+    /// none, is false.
+    func partIsMissing(serverURL: String, authToken: String, partKey: String) async -> Bool {
+        guard var components = URLComponents(string: "\(serverURL)\(partKey)") else { return false }
+        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "X-Plex-Token", value: authToken)]
+        guard let url = components.url else { return false }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.addValue("bytes=0-0", forHTTPHeaderField: "Range")
+        for (key, value) in plexHeaders(authToken: authToken) { request.addValue(value, forHTTPHeaderField: key) }
+        guard let (bytes, response) = try? await session.bytes(for: request) else { return false }
+        bytes.task.cancel()
+        return (response as? HTTPURLResponse)?.statusCode == 404
+    }
+
     /// `length` bytes of a part from `offset`, by range request; reads no
     /// further even if the server ignores the range. For the OpenSubtitles hash.
     func partBytes(serverURL: String, authToken: String, partKey: String, offset: Int, length: Int) async throws -> Data {

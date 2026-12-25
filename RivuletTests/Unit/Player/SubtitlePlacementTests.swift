@@ -181,3 +181,62 @@ final class CaptionMergeTests: XCTestCase {
         XCTAssertEqual(CaptionBoxView.balanced(text(s), width: 1600).string, s)
     }
 }
+
+// MARK: - Brightness
+
+@MainActor
+final class SubtitleBrightnessTests: XCTestCase {
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: SubtitleBrightness.sdrKey)
+        UserDefaults.standard.removeObject(forKey: SubtitleBrightness.hdrKey)
+        super.tearDown()
+    }
+
+    func test_defaultsTo100_andStepsIn10sBetween50And100() {
+        UserDefaults.standard.removeObject(forKey: SubtitleBrightness.sdrKey)
+        XCTAssertEqual(SubtitleBrightness.percent(hdr: false), 100)
+        XCTAssertEqual(SubtitleBrightness.stepped(100, by: 1), 100)
+        XCTAssertEqual(SubtitleBrightness.stepped(100, by: -2), 80)
+        XCTAssertEqual(SubtitleBrightness.stepped(60, by: -3), 50)
+        XCTAssertEqual(SubtitleBrightness.clamped(73), 70)
+    }
+
+    func test_hdrAndSDRAreSavedApart() {
+        SubtitleBrightness.set(60, hdr: true)
+        SubtitleBrightness.set(90, hdr: false)
+        XCTAssertEqual(SubtitleBrightness.percent(hdr: true), 60)
+        XCTAssertEqual(SubtitleBrightness.percent(hdr: false), 90)
+    }
+
+    func test_dimmedKeepsBlackAndAlpha() {
+        var w: CGFloat = 0, a: CGFloat = 0
+        SubtitleBrightness.dimmed(.white, by: 0.5).getWhite(&w, alpha: &a)
+        XCTAssertEqual(w, 0.5, accuracy: 0.01)
+        SubtitleBrightness.dimmed(UIColor.black.withAlphaComponent(0.8), by: 0.5).getWhite(&w, alpha: &a)
+        XCTAssertEqual(w, 0, accuracy: 0.01)
+        XCTAssertEqual(a, 0.8, accuracy: 0.01)
+    }
+
+    private func textColor(_ overlay: CaptionOverlayView) -> UIColor? {
+        let label = overlay.subviews.lazy.compactMap { $0.subviews.compactMap { $0 as? UILabel }.first }.first
+        return label?.attributedText?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
+    }
+
+    func test_overlayDimsTextCaptions_andPreviewsWithNoCue() throws {
+        let model = SubtitleModel()
+        let overlay = CaptionOverlayView(model: model, videoSize: CGSize(width: 1920, height: 1080))
+        overlay.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        overlay.textBrightness = 0.6
+        overlay.showPreview()
+        overlay.layoutIfNeeded()
+        var b: CGFloat = 0, a: CGFloat = 0, h: CGFloat = 0, s: CGFloat = 0
+        try XCTUnwrap(textColor(overlay)).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        XCTAssertEqual(b, 0.6, accuracy: 0.02, "the sample caption is dimmed too")
+        model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10, body: .text("Hello"), placement: nil)])
+        overlay.layoutIfNeeded()
+        let labels = overlay.subviews.compactMap { $0.subviews.compactMap { $0 as? UILabel }.first }
+        XCTAssertEqual(labels.map { $0.attributedText?.string }, ["Hello"], "a real cue replaces the sample")
+        try XCTUnwrap(textColor(overlay)).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        XCTAssertEqual(b, 0.6, accuracy: 0.02)
+    }
+}

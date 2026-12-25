@@ -106,6 +106,33 @@ final class CaptionOverlayView: UIView {
         }
     }
 
+    /// Text captions' brightness, 0.5...1 (`SubtitleBrightness`). Image
+    /// subtitles and libass are left as they are.
+    var textBrightness: CGFloat = 1 {
+        didSet {
+            guard textBrightness != oldValue else { return }
+            rebuildCueViews()
+        }
+    }
+
+    /// While set, a sample caption shows when no text cue is on screen, so a
+    /// style change (brightness) is visible the moment it is made.
+    private var previewUntil: Date?
+    private var previewTimer: Timer?
+
+    /// Shows a sample caption for a few seconds, if nothing else is showing.
+    func showPreview(seconds: TimeInterval = 3) {
+        previewUntil = Date().addingTimeInterval(seconds)
+        previewTimer?.invalidate()
+        previewTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.previewUntil = nil
+                self?.rebuildCueViews()
+            }
+        }
+        rebuildCueViews()
+    }
+
     /// On the picture or in the bar below it (Settings, Quick Adjust).
     var placement: SubtitlePlacement = SubtitlePlacement.current {
         didSet {
@@ -406,13 +433,21 @@ final class CaptionOverlayView: UIView {
             case .text, .styledText:
                 let box = CaptionBoxView(body: cue.body,
                                          style: style,
-                                         alignment: Self.lineAlignment(for: cue.placement))
+                                         alignment: Self.lineAlignment(for: cue.placement),
+                                         brightness: textBrightness)
                 addSubview(box)
                 textCues.append((box, cue.placement))
             }
         }
+        if !isHidden, textCues.isEmpty, let until = previewUntil, until > Date() {
+            let box = CaptionBoxView(body: .text(Self.previewText), style: style, brightness: textBrightness)
+            addSubview(box)
+            textCues.append((box, nil))
+        }
         setNeedsLayout()
     }
+
+    static let previewText = "Subtitles will look like this."
 
     // MARK: Geometry
 
@@ -801,12 +836,18 @@ final class CaptionBoxView: UIView {
     private var authoredText: NSAttributedString?
     private var balancedForWidth: CGFloat = -1
 
+    /// Text brightness, 0.5...1. Dims the text and any light edge colour by
+    /// the same amount; a black outline or shadow and the box stay as they
+    /// are, so the caption keeps its contrast. ASS lines pass 1.
+    private let brightness: CGFloat
+
     init(body: AetherSubtitleCue.Body, style: CaptionStyle, alignment: NSTextAlignment = .center,
-         balancesLines: Bool = true) {
+         balancesLines: Bool = true, brightness: CGFloat = 1) {
         self.body = body
         self.style = style
         self.alignment = alignment
         self.balancesLines = balancesLines
+        self.brightness = brightness
         super.init(frame: .zero)
 
         isUserInteractionEnabled = false
@@ -1002,7 +1043,8 @@ final class CaptionBoxView: UIView {
     /// A gated-off or content-silent attribute renders the system value. The
     /// system foreground opacity applies either way.
     private func attributedText(pointSize: CGFloat) -> NSAttributedString {
-        let userColor = style.foreground.withAlphaComponent(style.foregroundOpacity)
+        let userColor = SubtitleBrightness.dimmed(
+            style.foreground.withAlphaComponent(style.foregroundOpacity), by: brightness)
         let baseFont = style.font(ofSize: pointSize)
 
         let paragraph = NSMutableParagraphStyle()
@@ -1027,8 +1069,9 @@ final class CaptionBoxView: UIView {
                 ]
                 // A run's own colour only wins where the system allows it.
                 let contentColor = style.allowsContentColor ? run.color : nil
-                attributes[.foregroundColor] =
-                    contentColor?.withAlphaComponent(style.foregroundOpacity) ?? userColor
+                attributes[.foregroundColor] = contentColor.map {
+                    SubtitleBrightness.dimmed($0.withAlphaComponent(style.foregroundOpacity), by: brightness)
+                } ?? userColor
                 if style.allowsContentFont {
                     if run.isUnderlined {
                         attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue

@@ -23,6 +23,12 @@ final class SettingsLeftPanelView: UIView {
     /// libraries page). Collapses to zero height when the page has no hint.
     private let hintLabel = UILabel()
     private var hintHeightZero: NSLayoutConstraint!
+    /// A sample caption at the focused brightness row's value, in place of
+    /// the page icon, drawn by the player's own caption view.
+    private let captionPreview = UIView()
+    private var previewBox: UIView?
+    private var shownId: String?
+    private var defaultsObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -40,6 +46,19 @@ final class SettingsLeftPanelView: UIView {
         iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 200, weight: .medium)
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconContainer.addSubview(iconView)
+
+        captionPreview.backgroundColor = UIColor(white: 0.04, alpha: 1)
+        captionPreview.layer.cornerRadius = 110
+        captionPreview.layer.cornerCurve = .continuous
+        captionPreview.clipsToBounds = true
+        captionPreview.isHidden = true
+        captionPreview.translatesAutoresizingMaskIntoConstraints = false
+        iconContainer.addSubview(captionPreview)
+        // A cycle row writes its value without moving focus.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshCaptionPreview() }
+        }
 
         descriptionLabel.font = .preferredFont(forTextStyle: .body)
         descriptionLabel.textColor = .secondaryLabel
@@ -75,6 +94,10 @@ final class SettingsLeftPanelView: UIView {
 
             iconView.centerXAnchor.constraint(equalTo: iconContainer.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconContainer.centerYAnchor),
+            captionPreview.leadingAnchor.constraint(equalTo: iconContainer.leadingAnchor),
+            captionPreview.trailingAnchor.constraint(equalTo: iconContainer.trailingAnchor),
+            captionPreview.topAnchor.constraint(equalTo: iconContainer.topAnchor),
+            captionPreview.bottomAnchor.constraint(equalTo: iconContainer.bottomAnchor),
 
             hintLabel.topAnchor.constraint(equalTo: iconContainer.bottomAnchor, constant: 12),
             hintLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -151,11 +174,38 @@ final class SettingsLeftPanelView: UIView {
     /// Update the per-row description (crossfade), keyed by `focusedSettingId`.
     func show(id: String?, subtext: String? = nil) {
         let descriptor = id.flatMap { SettingsDescriptorStore.descriptor(for: $0) }
+        shownId = id
+        refreshCaptionPreview()
         UIView.transition(with: self, duration: 0.25, options: .transitionCrossDissolve) {
             self.descriptionLabel.text = descriptor?.description ?? " "
             self.descriptionLabel.alpha = descriptor != nil ? 1 : 0
             self.subtextLabel.text = subtext
             self.subtextLabel.isHidden = (subtext == nil)
         }
+    }
+
+    /// Shows the sample caption while a brightness row has focus.
+    private func refreshCaptionPreview() {
+        let hdr: Bool
+        switch shownId {
+        case SubtitleBrightness.sdrKey?: hdr = false
+        case SubtitleBrightness.hdrKey?: hdr = true
+        default:
+            captionPreview.isHidden = true
+            iconView.isHidden = false
+            return
+        }
+        previewBox?.removeFromSuperview()
+        let box = CaptionBoxView(body: .text(CaptionOverlayView.previewText),
+                                 style: SubtitleStylePreset.effectiveStyle,
+                                 brightness: CGFloat(SubtitleBrightness.percent(hdr: hdr)) / 100)
+        box.apply(pointSize: 40)
+        let size = box.fittingSize(maxWidth: 500)
+        box.frame = CGRect(x: ((540 - size.width) / 2).rounded(), y: ((540 - size.height) / 2).rounded(),
+                           width: size.width, height: size.height)
+        captionPreview.addSubview(box)
+        previewBox = box
+        captionPreview.isHidden = false
+        iconView.isHidden = true
     }
 }

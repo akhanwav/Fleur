@@ -374,6 +374,24 @@ final class UniversalPlayerViewModel: ObservableObject {
         subtitleHeightUnits = SubtitleAdjustments.heightUnits(forMediaKey: subtitleMediaKey)
     }
 
+    /// Whether this playback is HDR or Dolby Vision, which keeps its own
+    /// subtitle brightness. A quality step re-encodes to SDR.
+    var isHDRPlayback: Bool {
+        guard activeStreamPlan.step == nil, let format = metadata.hdrFormatDisplay else { return false }
+        return !format.isEmpty
+    }
+
+    /// Text caption brightness for this playback, in percent
+    /// (`SubtitleBrightness`). Reloaded per item, since an episode or the
+    /// next title may be the other range.
+    @Published private(set) var subtitleBrightnessPercent: Int = SubtitleBrightness.maximum
+
+    func adjustSubtitleBrightness(bySteps steps: Int) {
+        let next = SubtitleBrightness.stepped(subtitleBrightnessPercent, by: steps)
+        SubtitleBrightness.set(next, hdr: isHDRPlayback)
+        subtitleBrightnessPercent = next
+    }
+
     /// Current subtitle delay in seconds; positive = subtitles appear later.
     var subtitleDelaySeconds: Double { aetherSubtitleModel.delaySeconds }
 
@@ -395,6 +413,7 @@ final class UniversalPlayerViewModel: ObservableObject {
         let value = SubtitleAdjustments.delay(forKey: subtitleMediaKey)
         aetherSubtitleModel.delaySeconds = value
         subtitleHeightUnits = SubtitleAdjustments.heightUnits(forMediaKey: subtitleMediaKey)
+        subtitleBrightnessPercent = SubtitleBrightness.percent(hdr: isHDRPlayback)
         // Stream preparation runs more than once per file; only a new file
         // starts detection over.
         if letterboxFileKey != letterboxDetectedFile {
@@ -2284,8 +2303,9 @@ final class UniversalPlayerViewModel: ObservableObject {
                 // fallback. Tagged separately from `fallback_preflight_failed`
                 // so the two don't grind together in one Sentry issue: this one
                 // means the server is slow, that one means Aether ALSO broke.
-                let error = preflightFailure
+                let error = await preflightFailureOrMissingFile()
                 diagnostics.step("hls_primary_preflight_failed")
+                if case .fileUnavailable = error { throw error }
                 diagnostics.capture(error, event: "primary_preflight_failed", extraTags: [
                     "player_type": "avplayer"
                 ])
@@ -3254,8 +3274,11 @@ final class UniversalPlayerViewModel: ObservableObject {
             // that sent us here, plus what the server said on all 8 preflight
             // polls. Reported as `fallback_preflight_failed` — the user got
             // NOTHING, both routes died.
-            let error = preflightFailure
+            let error = await preflightFailureOrMissingFile()
             diagnostics.step("hls_fallback_preflight_failed")
+            // A file gone from the server: its transcoder reads the same
+            // missing file. A breadcrumb (`recordMissingFile`), not an app bug.
+            if case .fileUnavailable = error { throw error }
             diagnostics.capture(error, event: "fallback_preflight_failed", extraTags: [
                 "fallback_reason": reason,
                 "player_type": "avplayer"
@@ -3627,7 +3650,7 @@ final class UniversalPlayerViewModel: ObservableObject {
         try Task.checkCancellation()
         beginHLSSwitch(to: hls)
         guard await waitForHLSTranscodeReady(url: hls.url, headers: hls.headers) else {
-            throw preflightFailure
+            throw await preflightFailureOrMissingFile()
         }
         try Task.checkCancellation()
         try await finishHLSSwitch(to: hls, resumeTime: time)
@@ -4187,6 +4210,21 @@ final class UniversalPlayerViewModel: ObservableObject {
     private var preflightFailure: PlayerError {
         .loadFailed(preflightFoundServerDown ? PlayerError.serverUnavailableMessage
                                              : "HLS transcode session failed to start")
+    }
+
+    /// The preflight's failure, unless the file itself is gone from the
+    /// server (it answers 404 for the part): then `fileUnavailable`, with a
+    /// breadcrumb in place of an error event. The engine may not have said
+    /// 404 itself; a probe that fails over to its native path ends in some
+    /// other error, and only the transcoder's refusal reaches here.
+    private func preflightFailureOrMissingFile() async -> PlayerError {
+        guard !preflightFoundServerDown, case .plex = source,
+              let part = metadata.Media?.first?.Part?.first?.key,
+              await PlexNetworkManager.shared.partIsMissing(serverURL: serverURL, authToken: authToken, partKey: part)
+        else { return preflightFailure }
+        diagnostics.recordMissingFile("transcode_refused")
+        NotificationCenter.default.post(name: .plexDataNeedsRefresh, object: nil)
+        return await fileUnavailableError()
     }
 
     /// This item's plan with no quality step, when it has a file to play.

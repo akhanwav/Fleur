@@ -416,8 +416,23 @@ enum SettingsContent {
                                          next: { SubtitleStylePreset.selected = SubtitleStylePreset.selected.advanced(bySteps: 1) })),
             SettingsRowItem(id: "subtitlePlacement", title: "Subtitle Placement",
                             kind: .cycle(value: { SubtitlePlacement.current.title },
-                                         next: { SubtitlePlacement.current = SubtitlePlacement.current.toggled }))
+                                         next: { SubtitlePlacement.current = SubtitlePlacement.current.toggled })),
+            brightnessRow(hdr: false),
+            brightnessRow(hdr: true)
         ]
+    }
+
+    /// 100% down to 50% in 10% steps, then back to 100%.
+    private static func brightnessRow(hdr: Bool) -> SettingsRowItem {
+        SettingsRowItem(id: SubtitleBrightness.key(hdr: hdr),
+                        title: hdr ? "Subtitle Brightness (HDR)" : "Subtitle Brightness (SDR)",
+                        kind: .cycle(value: { SubtitleBrightness.formatted(SubtitleBrightness.percent(hdr: hdr)) },
+                                     next: {
+                                         let now = SubtitleBrightness.percent(hdr: hdr)
+                                         SubtitleBrightness.set(now <= SubtitleBrightness.minimum
+                                                                ? SubtitleBrightness.maximum
+                                                                : SubtitleBrightness.stepped(now, by: -1), hdr: hdr)
+                                     }))
     }
 
     // MARK: Content Filtering

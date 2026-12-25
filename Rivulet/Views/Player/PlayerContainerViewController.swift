@@ -1342,6 +1342,11 @@ class PlayerContainerViewController: UIViewController {
             .sink { [weak self] units in self?.captionOverlay?.heightUnits = units }
             .store(in: &cancellables)
 
+        vm.$subtitleBrightnessPercent
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] percent in self?.captionOverlay?.textBrightness = CGFloat(percent) / 100 }
+            .store(in: &cancellables)
+
         vm.$bakedLetterbox
             .receive(on: DispatchQueue.main)
             .sink { [weak self] bars in self?.captionOverlay?.bakedLetterbox = bars }
@@ -1920,7 +1925,8 @@ class PlayerContainerViewController: UIViewController {
             onSelect: { _ in })
     }
 
-    /// Style (cycling, with live preview), Delay, Placement, Position.
+    /// Style (cycling, with live preview), Brightness (live preview), Delay,
+    /// Placement, Position.
     private func subtitlesTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> CardTrackListView {
         CardTrackListView(
             header: "Subtitles", rows: [],
@@ -1935,6 +1941,16 @@ class PlayerContainerViewController: UIViewController {
                     },
                     usesArrowKeys: true,
                     onUpAtStart: onUpAtStart),
+                // Saved for HDR and SDR apart; the value is this title's.
+                CardStepperConfig(
+                    title: "Brightness",
+                    value: { [weak vm] in SubtitleBrightness.formatted(vm?.subtitleBrightnessPercent ?? 100) },
+                    onStep: { [weak vm, weak self] step in
+                        vm?.adjustSubtitleBrightness(bySteps: step)
+                        if let vm { self?.captionOverlay?.textBrightness = CGFloat(vm.subtitleBrightnessPercent) / 100 }
+                        self?.captionOverlay?.showPreview()
+                    },
+                    usesArrowKeys: true),
                 CardStepperConfig(
                     title: "Delay",
                     value: { [weak vm] in SubtitleAdjustments.formattedDelay(vm?.subtitleDelaySeconds ?? 0) },
