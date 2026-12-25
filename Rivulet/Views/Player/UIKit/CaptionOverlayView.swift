@@ -46,6 +46,7 @@
 //
 
 import Combine
+import CoreText
 import UIKit
 
 // MARK: - CaptionOverlayView
@@ -253,9 +254,12 @@ final class CaptionOverlayView: UIView {
         /// read as distinct blocks.
         static let cueSpacing: CGFloat = 4
 
-        /// Horizontal room the default band leaves itself, in points, so a long
-        /// caption wraps well inside the picture rather than at its edge.
-        static let defaultBandSideInset: CGFloat = 120
+        /// Widest a centred caption may be, as a fraction of the SCREEN width
+        /// (Infuse is about the same). Measured against the screen, not the
+        /// picture, so a narrow or misreported picture cannot squeeze a line
+        /// into three. A line only wraps when it is wider than this, and then
+        /// into lines of about equal length (`CaptionBoxView.balanced`).
+        static let bandMaxWidthFraction: CGFloat = 0.85
 
         /// Where a TOP-band cue lands when its source gave only a coarse band
         /// and no fine position — teletext through the engine demux, which
@@ -394,7 +398,8 @@ final class CaptionOverlayView: UIView {
                         AetherSubtitleCue.TextPlacement(alignment: $0.alignment, position: $0.position)
                     }
                     let box = CaptionBoxView(body: .text(text), style: style,
-                                             alignment: Self.lineAlignment(for: placement))
+                                             alignment: Self.lineAlignment(for: placement),
+                                             balancesLines: false)
                     addSubview(box)
                     textCues.append((box, placement))
                 }
@@ -560,7 +565,7 @@ final class CaptionOverlayView: UIView {
     /// and what AVPlayer does for an unplaced cue).
     private func layoutDefaultBand(_ boxes: [CaptionBoxView], in size: CGSize, pointSize: CGFloat) {
         guard !boxes.isEmpty else { return }
-        let maxWidth = max(0, size.width - Metrics.defaultBandSideInset * 2)
+        let maxWidth = size.width * Metrics.bandMaxWidthFraction
         var bottom = size.height - bottomPadding(in: size)
         for box in boxes.reversed() {
             box.apply(pointSize: pointSize)
@@ -673,7 +678,7 @@ final class CaptionOverlayView: UIView {
         switch col {
         case 0: widthLimit = safeMaxX - anchor
         case 2: widthLimit = anchor - safeMinX
-        default: widthLimit = max(0, safeMaxX - safeMinX)
+        default: widthLimit = size.width * Metrics.bandMaxWidthFraction
         }
 
         box.apply(pointSize: pointSize)
@@ -687,7 +692,11 @@ final class CaptionOverlayView: UIView {
         case 2: requestedX = anchor - fitted.width
         default: requestedX = anchor - fitted.width / 2
         }
-        let originX = min(max(requestedX, safeMinX), max(safeMinX, safeMaxX - fitted.width))
+        // A centred cue may be wider than a pillarboxed picture, so it is kept
+        // inside the band's screen-wide box rather than the picture's edges.
+        let minX = col == 1 ? size.width * (1 - Metrics.bandMaxWidthFraction) / 2 : safeMinX
+        let maxX = col == 1 ? size.width - minX : safeMaxX
+        let originX = min(max(requestedX, minX), max(minX, maxX - fitted.width))
 
         // Vertical. A fine position wins; the band is the fallback.
         //
@@ -758,7 +767,7 @@ final class CaptionOverlayView: UIView {
 /// the edge `alignment` names, centring only when the cue itself is centred.
 /// (An earlier attempt boxed each line separately; that reads as detached
 /// labels rather than one caption.)
-private final class CaptionBoxView: UIView {
+final class CaptionBoxView: UIView {
 
     private let label = UILabel()
     private let body: AetherSubtitleCue.Body
@@ -784,10 +793,20 @@ private final class CaptionBoxView: UIView {
     /// style is 16pt, so `\fs32` means "twice normal", not "32 points".
     private static let assNominalFontSize: CGFloat = 16
 
-    init(body: AetherSubtitleCue.Body, style: CaptionStyle, alignment: NSTextAlignment = .center) {
+    /// False for ASS lines, whose wrapping stays libass-like.
+    private let balancesLines: Bool
+
+    /// The cue's text with only the author's line breaks; the label shows it
+    /// with balanced breaks added for the current width.
+    private var authoredText: NSAttributedString?
+    private var balancedForWidth: CGFloat = -1
+
+    init(body: AetherSubtitleCue.Body, style: CaptionStyle, alignment: NSTextAlignment = .center,
+         balancesLines: Bool = true) {
         self.body = body
         self.style = style
         self.alignment = alignment
+        self.balancesLines = balancesLines
         super.init(frame: .zero)
 
         isUserInteractionEnabled = false
@@ -810,7 +829,10 @@ private final class CaptionBoxView: UIView {
         guard pointSize != appliedPointSize else { return }
         appliedPointSize = pointSize
 
-        label.attributedText = attributedText(pointSize: pointSize)
+        let text = attributedText(pointSize: pointSize)
+        authoredText = text
+        balancedForWidth = -1
+        label.attributedText = text
         layer.cornerRadius = pointSize * CaptionOverlayView.Metrics.cornerRadiusRatio
 
         // The uniform edge is an outline INSTEAD of a box; every other edge
@@ -832,9 +854,14 @@ private final class CaptionBoxView: UIView {
     /// The box's size for a given wrapping width: the text's own size plus
     /// padding, never wider than the limit.
     func fittingSize(maxWidth: CGFloat) -> CGSize {
-        guard let text = label.attributedText, text.length > 0 else { return .zero }
+        guard let authored = authoredText, authored.length > 0 else { return .zero }
         let pad = padding
         let textMax = max(0, maxWidth - pad.h * 2)
+        if balancesLines, textMax != balancedForWidth {
+            balancedForWidth = textMax
+            label.attributedText = Self.balanced(authored, width: textMax)
+        }
+        guard let text = label.attributedText else { return .zero }
         let rect = text.boundingRect(
             with: CGSize(width: textMax, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -848,6 +875,69 @@ private final class CaptionBoxView: UIView {
         super.layoutSubviews()
         let pad = padding
         label.frame = bounds.insetBy(dx: pad.h, dy: pad.v)
+    }
+
+    // MARK: Balanced wrapping
+
+    /// `text` with a line break added wherever one of the author's lines is
+    /// wider than `width`, splitting it into lines of about equal length
+    /// rather than a full line and a stub. The author's own breaks stay; a
+    /// line that fits is left alone.
+    static func balanced(_ text: NSAttributedString, width: CGFloat) -> NSAttributedString {
+        // A point of slack: CoreText picks the breaks, TextKit measures the box.
+        let limit = width - 2
+        guard limit > 0 else { return text }
+        let string = text.string as NSString
+        var starts: [Int] = []
+        var lineStart = 0
+        while lineStart < string.length {
+            let newline = string.range(of: "\n", range: NSRange(location: lineStart, length: string.length - lineStart))
+            let end = newline.location == NSNotFound ? string.length : newline.location
+            if end > lineStart {
+                let line = text.attributedSubstring(from: NSRange(location: lineStart, length: end - lineStart))
+                starts += breaks(in: line, width: balancedWidth(of: line, limit: limit)).map { $0 + lineStart }
+            }
+            lineStart = end + 1
+        }
+        guard !starts.isEmpty else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        for start in starts.reversed() {
+            let before = NSRange(location: start - 1, length: 1)
+            if string.substring(with: before) == " " {
+                result.replaceCharacters(in: before, with: "\n")
+            } else {
+                result.insert(NSAttributedString(string: "\n", attributes: text.attributes(at: start, effectiveRange: nil)), at: start)
+            }
+        }
+        return result
+    }
+
+    /// Where each wrapped line after the first begins, at `width`.
+    private static func breaks(in line: NSAttributedString, width: CGFloat) -> [Int] {
+        let typesetter = CTTypesetterCreateWithAttributedString(line as CFAttributedString)
+        var starts: [Int] = []
+        var index = 0
+        while index < line.length {
+            let count = CTTypesetterSuggestLineBreak(typesetter, index, Double(width))
+            guard count > 0 else { break }
+            index += count
+            if index < line.length { starts.append(index) }
+        }
+        return starts
+    }
+
+    /// The narrowest width that still wraps `line` into as few lines as
+    /// `limit` allows, so those lines come out about equal.
+    private static func balancedWidth(of line: NSAttributedString, limit: CGFloat) -> CGFloat {
+        let lines = breaks(in: line, width: limit).count + 1
+        guard lines > 1 else { return limit }
+        var low = limit / CGFloat(lines) * 0.8
+        var high = limit
+        for _ in 0..<14 {
+            let mid = (low + high) / 2
+            if breaks(in: line, width: mid).count + 1 <= lines { high = mid } else { low = mid }
+        }
+        return high
     }
 
     // MARK: Text

@@ -461,6 +461,10 @@ Key components:
   once per file (`LetterboxCache`). Fine-positioned cues keep their position;
   bitmaps in the bottom quarter move by the band's shift; libass dialogue
   only lifts (never below the script's own margin), so Below Picture leaves ASS on the picture.
+- **A centred caption is up to 85% of the screen wide** (`bandMaxWidthFraction`),
+  measured against the screen, never the picture. The author's line breaks stay; a
+  line wider than that wraps into lines of about equal length
+  (`CaptionBoxView.balanced`). ASS lines are not balanced.
 - **ASS/SSA renders through libass**, inside `CaptionOverlayView` as `ASSOverlayView`
   (one caption renderer, now with a libass layer). VOD loads with
   `preserveASSMarkup: true`, so an ASS track's cues arrive as raw event lines

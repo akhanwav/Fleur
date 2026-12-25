@@ -106,3 +106,56 @@ final class SubtitlePlacementTests: XCTestCase {
                        BakedLetterbox(top: 0, bottom: 0.12))
     }
 }
+
+// MARK: - Caption width and balanced wrapping
+
+@MainActor
+final class CaptionWidthTests: XCTestCase {
+
+    private let screen = CGSize(width: 1920, height: 1080)
+
+    private func boxes(_ text: String, placement: AetherSubtitleCue.TextPlacement? = nil,
+                       video: CGSize = CGSize(width: 3840, height: 1396)) -> [(frame: CGRect, text: String)] {
+        let model = SubtitleModel()
+        let overlay = CaptionOverlayView(model: model, videoSize: video)
+        overlay.frame = CGRect(origin: .zero, size: screen)
+        model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10, body: .text(text), placement: placement)])
+        overlay.layoutIfNeeded()
+        return overlay.subviews.filter { !($0 is ASSOverlayView) }.map { box in
+            let label = box.subviews.compactMap { $0 as? UILabel }.first
+            return (box.frame, label?.attributedText?.string ?? "")
+        }
+    }
+
+    func test_authoredTwoLineCue_staysTwoLines() throws {
+        let text = "You take all your pain and humiliation,\nchannel it into your work,"
+        for placement in [nil, AetherSubtitleCue.TextPlacement(alignment: 2, position: nil)] {
+            let box = try XCTUnwrap(boxes(text, placement: placement).first)
+            XCTAssertEqual(box.text, text, "no extra breaks when every line fits")
+            XCTAssertGreaterThan(box.frame.width, screen.width * 0.3)
+        }
+    }
+
+    func test_longLine_wrapsBalancedInsideTheBox() throws {
+        let text = "This is a single very long subtitle line that keeps going well past the width of the caption box on screen"
+        let box = try XCTUnwrap(boxes(text).first)
+        XCTAssertLessThanOrEqual(box.frame.width, screen.width * CaptionOverlayView.Metrics.bandMaxWidthFraction + 0.5)
+        let lines = box.text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 2)
+        let lengths = lines.map { CGFloat($0.count) }
+        XCTAssertLessThan(abs(lengths[0] - lengths[1]), 12, "lines about equal: \(lines)")
+    }
+
+    func test_centredPlacedCue_isNotSqueezedByAMisreportedPicture() throws {
+        let text = "You take all your pain and humiliation,"
+        let box = try XCTUnwrap(boxes(text, placement: .init(alignment: 2, position: CGPoint(x: 0.5, y: 0.9)),
+                                      video: CGSize(width: 700, height: 1080)).first)
+        XCTAssertEqual(box.text, text)
+    }
+
+    func test_balanced_keepsAuthorBreaksAndLeavesShortLines() {
+        let font = UIFont.systemFont(ofSize: 40)
+        let text = NSAttributedString(string: "Short.\nAnother short one.", attributes: [.font: font])
+        XCTAssertEqual(CaptionBoxView.balanced(text, width: 1000).string, text.string)
+    }
+}
