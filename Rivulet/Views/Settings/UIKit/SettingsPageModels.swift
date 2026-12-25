@@ -97,6 +97,9 @@ struct SettingsRowItem {
     var isEnabled: () -> Bool = { true }
     /// True = this "row" is really a group caption (see `header(_:)`).
     var isHeader = false
+    /// A status light before the value (Settings → Servers), read again
+    /// every second while the page is open.
+    var status: (() -> (color: UIColor, text: String))? = nil
 
     /// A group caption between row runs, Apple TV Settings style: small
     /// uppercase gray text, no capsule, never focusable. Deliberately NOT a
@@ -609,19 +612,46 @@ enum SettingsContent {
     // MARK: Servers
 
     private static var servers: [SettingsRowItem] {
-        var rows = [SettingsRowItem(id: "plexServer", title: "Plex Server", kind: .navigation(.plex))]
+        var rows: [SettingsRowItem] = [SettingsRowItem(id: "plexServer", title: "Plex Server", kind: .navigation(.plex))]
         if PlexAuthManager.shared.isAuthenticated {
             // Look the servers up now, so the page is filled when it opens.
             Task { await OtherServersAvailabilityChecker.shared.refreshServers() }
             rows.append(SettingsRowItem(id: "plexServers", title: "Plex Servers", kind: .navigation(.plexServers)))
         }
-        return rows + [
-            SettingsRowItem(
-                id: "jellyfinServer", title: "Jellyfin Server",
-                kind: .navigationAction(.jellyfin,
-                                        value: { JellyfinSession.account?.serverName ?? "" },
-                                        prepare: { addSourceDraft = AddSourceDraft() }))
-        ]
+        rows.append(SettingsRowItem(
+            id: "jellyfinServer", title: "Jellyfin Server",
+            kind: .navigationAction(.jellyfin,
+                                    value: { JellyfinSession.account?.serverName ?? "" },
+                                    prepare: { addSourceDraft = AddSourceDraft() })))
+        let status = serverStatusRows
+        if !status.isEmpty { rows += [.header("Status")] + status }
+        return rows
+    }
+
+    /// One row per Plex server: a green, red or gray light, Online / Offline /
+    /// Checking, and when it was last checked (`ServerStatusBoard`).
+    static var serverStatusRows: [SettingsRowItem] {
+        guard PlexAuthManager.shared.isAuthenticated else { return [] }
+        var servers = ServerPreferences.knownServers
+        let mainId = PlexAuthManager.shared.selectedServer?.machineIdentifier ?? ServerPreferences.mainMachineId
+        if let main = PlexAuthManager.shared.selectedServer, let id = main.machineIdentifier,
+           !servers.contains(where: { $0.machineId == id }) {
+            servers.append(.init(machineId: id, name: main.sourceTitle ?? main.name))
+        }
+        servers.sort { ($0.machineId == mainId ? 0 : 1, $0.name) < ($1.machineId == mainId ? 0 : 1, $1.name) }
+        return servers.map { server in
+            let isMain = server.machineId == mainId
+            let status: () -> (color: UIColor, text: String) = {
+                let entry = ServerStatusBoard.shared.entry(for: server.machineId, isMain: isMain)
+                return (ServerStatusBoard.color(for: entry.state), ServerStatusBoard.text(for: entry))
+            }
+            // The main server by the name the app uses for it (Sesama, not its device name).
+            let name = isMain ? (PlexAuthManager.shared.mainServerName ?? server.name) : server.name
+            return SettingsRowItem(id: "serverStatus_\(server.machineId)",
+                                   title: name,
+                                   kind: .info(value: { status().text }),
+                                   status: status)
+        }
     }
 
     // MARK: Plex servers (on/off + order for cross-server features)

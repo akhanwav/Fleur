@@ -2427,3 +2427,6 @@ struct LiveRetuneBudget {
         return start - now
     }
 }
+
+/// The offline popup waits until this closes (`ConnectionAlert`).
+extension LiveTVAetherPlayerViewController: PlaybackScreen {}

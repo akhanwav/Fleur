@@ -47,6 +47,9 @@ nonisolated final class MainServerHealth: Sendable {
         var isProbing = false
         var retryTask: Task<Void, Never>?
         var simulatedUntil: Date?
+        /// When the server last answered or a probe last finished, for
+        /// Settings' status row. Recorded only; nothing decides on it.
+        var lastCheckedAt: Date?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -62,6 +65,10 @@ nonisolated final class MainServerHealth: Sendable {
 
     /// True while the main server is known not to answer.
     var isOffline: Bool { state.withLock { $0.isOffline } }
+
+    /// When the main server last answered a request or a probe finished; nil
+    /// before the first result (Settings shows "Checking").
+    var lastCheckedAt: Date? { state.withLock { $0.lastCheckedAt } }
 
     /// Whether a URL is the main server's.
     func isMainServer(_ url: URL?) -> Bool {
@@ -79,6 +86,7 @@ nonisolated final class MainServerHealth: Sendable {
             if token != nil { state.token = token }
             if changed {
                 state.isOffline = false
+                state.lastCheckedAt = nil
                 state.retryTask?.cancel()
                 state.retryTask = nil
             }
@@ -106,6 +114,7 @@ nonisolated final class MainServerHealth: Sendable {
     func report(_ request: URLRequest, error: (any Error)?) {
         guard isMainServer(request.url), request.value(forHTTPHeaderField: Self.probeHeader) == nil else { return }
         guard let error else {
+            state.withLock { $0.lastCheckedAt = Date() }
             setOffline(false)
             return
         }
@@ -144,7 +153,10 @@ nonisolated final class MainServerHealth: Sendable {
         guard start else { return }
         Task.detached { [self] in
             let up = await probe()
-            state.withLock { $0.isProbing = false }
+            state.withLock {
+                $0.isProbing = false
+                $0.lastCheckedAt = Date()
+            }
             setOffline(!up)
         }
     }

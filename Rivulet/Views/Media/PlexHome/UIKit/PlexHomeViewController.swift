@@ -902,6 +902,7 @@ final class PlexHomeViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        ConnectionAlert.startObserving()
         if case .library = mode { StartupTimer.mark("PlexHomeVC.viewDidLoad (library)") }
         else { StartupTimer.mark("PlexHomeVC.viewDidLoad (home)") }
         // Every browsing page, Search included, sits on the one theme colour;

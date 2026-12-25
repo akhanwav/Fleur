@@ -2762,3 +2762,6 @@ extension PlayerContainerViewController: UIGestureRecognizerDelegate {
         return abs(velocity.x) > abs(velocity.y) * 2
     }
 }
+
+/// The offline popup waits until this closes (`ConnectionAlert`).
+extension PlayerContainerViewController: PlaybackScreen {}

@@ -1187,6 +1187,17 @@ item's `ref.providerID` names the server it came from.
   "Unavailable". Only the main server's own plays wait on it
   (`PlayerPresenter`). Test with `PLOX_SIMULATE_MAIN_OFFLINE=<seconds>` (Debug):
   `SIMCTL_CHILD_PLOX_SIMULATE_MAIN_OFFLINE=180 xcrun simctl launch …`.
+- **The offline popup shows once per outage, never over a player.**
+  `ConnectionAlertGate` re-arms only after the server has stayed reachable for
+  3 minutes (`rearmAfter`): a probe that answers for a moment mid-outage used
+  to announce the same outage every minute or two. A screen that plays video
+  adopts `PlaybackScreen`; while one is up the popup waits and shows once the
+  player closes, if the server is still offline.
+- **Settings → Servers lists each server's status** (`ServerStatusBoard`):
+  green, red or gray, with when it was last checked, refreshed every second
+  while the page is open. Display only: the main server's comes from
+  `MainServerHealth.lastCheckedAt`, the others' from the connection race in
+  `OtherServersAvailabilityChecker`. It never starts a check of its own.
 - **Copies are read per server, in one request**
   (`PlexNetworkManager.getMetadataBatch`: `/library/metadata/1,2,3`, at most 10 ids,
   files, streams and cast included, no extras). `getFullMetadata` shares one

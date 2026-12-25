@@ -1246,3 +1246,6 @@ final class LiveMultiviewHintView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
+
+/// The offline popup waits until this closes (`ConnectionAlert`).
+extension LiveMultiviewViewController: PlaybackScreen {}

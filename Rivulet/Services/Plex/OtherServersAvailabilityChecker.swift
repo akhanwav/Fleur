@@ -318,6 +318,8 @@ actor OtherServersAvailabilityChecker {
             ServerPreferences.remember(known)
         }
         let others = devices.filter { $0.machineIdentifier != nil && $0.machineIdentifier != selectedMachineId }
+        let otherIds = others.compactMap(\.machineIdentifier)
+        await MainActor.run { ServerStatusBoard.shared.markChecking(otherIds) }
         // The main server is searched too, on the connection the app already
         // uses: it can hold a title twice (a 4K library beside a 1080p one).
         // Callers drop the copy their page already shows.
@@ -340,6 +342,11 @@ actor OtherServersAvailabilityChecker {
             var servers: [Server] = []
             for await server in group { if let server { servers.append(server) } }
             return servers
+        }
+        // Settings → Servers shows what this race found.
+        let answered = Set(servers.map(\.machineId))
+        await MainActor.run {
+            for id in otherIds { ServerStatusBoard.shared.record(id, online: answered.contains(id)) }
         }
         if let main { servers.append(main) }
         otherServersLog.info("[OtherServers] \(servers.count, privacy: .public) of \(others.count + 1, privacy: .public) server(s) reachable, resolved in \(ms(since: start), privacy: .public)ms")

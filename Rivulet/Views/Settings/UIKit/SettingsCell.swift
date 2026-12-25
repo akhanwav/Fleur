@@ -204,6 +204,20 @@ final class SettingsCell: UICollectionViewCell {
         valueLabel.isHidden = (value == nil || value?.isEmpty == true)
     }
 
+    /// The value with a coloured status light before it (Settings → Servers).
+    func updateStatus(color: UIColor, text: String) {
+        let value = NSMutableAttributedString(string: "\u{25CF}  ", attributes: [
+            .foregroundColor: color, .font: valueLabel.font as Any
+        ])
+        // Not `valueLabel.textColor`: after an attributed assignment it reads
+        // back the first character's colour, the light's.
+        value.append(NSAttributedString(string: text, attributes: [
+            .foregroundColor: Self.restingValue, .font: valueLabel.font as Any
+        ]))
+        valueLabel.attributedText = value
+        valueLabel.isHidden = false
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         onFocusGained = nil

@@ -184,6 +184,42 @@ final class SettingsPageViewController: UIViewController {
         // (rows are already fresh from viewDidLoad).
         if hasAppeared { reloadRows() }
         hasAppeared = true
+        startStatusUpdates()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        statusTimer?.invalidate()
+        statusTimer = nil
+    }
+
+    // MARK: Live status (Settings → Servers)
+
+    private var statusTimer: Timer?
+
+    /// Rows with a status light re-read it every second while the page shows,
+    /// in place (no reload, which would move focus). A server learned since
+    /// the page was built rebuilds the list once.
+    private func startStatusUpdates() {
+        statusTimer?.invalidate()
+        statusTimer = nil
+        guard rows.contains(where: { $0.status != nil }) else { return }
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshStatusRows() }
+        }
+    }
+
+    private func refreshStatusRows() {
+        if SettingsContent.serverStatusRows.map(\.id) != rows.filter({ $0.status != nil }).map(\.id) {
+            reloadRows()
+            return
+        }
+        guard let collectionView else { return }
+        for cell in collectionView.visibleCells {
+            guard let cell = cell as? SettingsCell, let path = collectionView.indexPath(for: cell),
+                  path.item < rows.count, let status = rows[path.item].status?() else { continue }
+            cell.updateStatus(color: status.color, text: status.text)
+        }
     }
 
     /// Rebuild the row models for this page from current manager/UserDefaults
@@ -242,6 +278,7 @@ extension SettingsPageViewController: UICollectionViewDataSource, UICollectionVi
         cell.configure(title: item.title, value: item.valueText, showsChevron: item.showsChevron,
                        destructive: item.isDestructive, showsCheckmark: item.showsCheckmark,
                        dimmed: !item.isEnabled())
+        if let status = item.status?() { cell.updateStatus(color: status.color, text: status.text) }
         cell.onFocusGained = { [weak self] in self?.onFocusRow?(item.id) }
         return cell
     }
