@@ -305,3 +305,60 @@ final class SubtitleSizeAndMarginTests: XCTestCase {
         XCTAssertGreaterThan(small.minY, minimal.minY)
     }
 }
+
+// MARK: - Centred in the bar
+
+@MainActor
+final class CaptionCentredInBarTests: XCTestCase {
+    private let screen = CGSize(width: 1920, height: 1080)
+    /// A 2.76:1 picture: a bar of about 192 pt.
+    private let picture = CGRect(x: 0, y: (1080 - 696.0) / 2, width: 1920, height: 696)
+    private var gap: CGFloat { 1080 * CaptionBaseline.belowPictureGapFraction }
+
+    func test_oneLineSitsMidBar_twoLinesFillIt() throws {
+        let top = picture.maxY + gap
+        let floorY = 1080 - 60.0
+        let one = try XCTUnwrap(CaptionBaseline.centredInBar(container: screen, picture: picture,
+                                                             blockHeight: 57, heightOffset: 0))
+        let blockTop = 1080 - one - 57
+        XCTAssertEqual(blockTop - top, floorY - (1080 - one), accuracy: 0.01, "equal room above and below")
+        let full = floorY - top
+        let filled = try XCTUnwrap(CaptionBaseline.centredInBar(container: screen, picture: picture,
+                                                                blockHeight: full, heightOffset: 0))
+        XCTAssertEqual(filled, 60, accuracy: 0.01)
+    }
+
+    func test_tallerThanTheBar_fallsBack() {
+        XCTAssertNil(CaptionBaseline.centredInBar(container: screen, picture: picture,
+                                                  blockHeight: 200, heightOffset: 0))
+        let noBar = CGRect(origin: .zero, size: screen)
+        XCTAssertNil(CaptionBaseline.centredInBar(container: screen, picture: noBar,
+                                                  blockHeight: 57, heightOffset: 0))
+    }
+
+    func test_positionShiftsTheBlock_withinTheMargin() throws {
+        let base = try XCTUnwrap(CaptionBaseline.centredInBar(container: screen, picture: picture,
+                                                              blockHeight: 57, heightOffset: 0))
+        XCTAssertEqual(CaptionBaseline.centredInBar(container: screen, picture: picture,
+                                                    blockHeight: 57, heightOffset: 30) ?? 0, base + 30, accuracy: 0.01)
+        XCTAssertEqual(CaptionBaseline.centredInBar(container: screen, picture: picture,
+                                                    blockHeight: 57, heightOffset: -500) ?? 0, 60, accuracy: 0.01)
+    }
+
+    func test_overlay_centresBelowPicture_butNotInPicture() {
+        func frame(_ placement: SubtitlePlacement) -> CGRect {
+            let model = SubtitleModel()
+            let overlay = CaptionOverlayView(model: model, videoSize: CGSize(width: 1920, height: 696))
+            overlay.frame = CGRect(origin: .zero, size: screen)
+            overlay.placement = placement
+            overlay.margin = .standard
+            model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10, body: .text("One line"), placement: nil)])
+            overlay.layoutIfNeeded()
+            return overlay.subviews.first { !($0 is ASSOverlayView) }?.frame ?? .zero
+        }
+        let below = frame(.belowPicture)
+        let top = picture.maxY + gap, floorY = 1080 - 60.0
+        XCTAssertEqual(below.minY - top, floorY - below.maxY, accuracy: 1)
+        XCTAssertLessThan(frame(.inPicture).maxY, picture.maxY)
+    }
+}

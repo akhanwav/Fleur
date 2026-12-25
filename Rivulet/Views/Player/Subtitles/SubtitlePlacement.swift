@@ -183,6 +183,27 @@ enum CaptionBaseline {
         return inset
     }
 
+    /// Below Picture's line for a caption block of `blockHeight` that fits in
+    /// the bar: the block centred between the picture's edge (plus the gap)
+    /// and the margin, so one line sits mid-bar and two fill it. Returned as
+    /// a distance from the container's bottom, like `bottomInset`, with the
+    /// Position offset applied and clamped to the safe area. Nil when the
+    /// block is taller than the bar, which keeps `bottomInset`'s rest.
+    static func centredInBar(container: CGSize,
+                             picture: CGRect,
+                             blockHeight: CGFloat,
+                             heightOffset: CGFloat,
+                             margin: SubtitleMargin = .standard) -> CGFloat? {
+        let lowest = safeInset(container: container, margin: margin)
+        let top = picture.maxY + container.height * belowPictureGapFraction
+        let floorY = container.height - lowest
+        let space = floorY - top
+        guard blockHeight > 0, space >= blockHeight else { return nil }
+        let centred = (space - blockHeight) / 2 + lowest
+        let highest = max(lowest, container.height - lowest - blockHeight)
+        return min(max(centred + heightOffset, lowest), highest)
+    }
+
     /// The lowest Position value that still moves the band: below it the
     /// band is already on the safe inset, so further presses would only
     /// change the number.

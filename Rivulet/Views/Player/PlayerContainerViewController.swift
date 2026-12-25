@@ -1926,7 +1926,7 @@ class PlayerContainerViewController: UIViewController {
     }
 
     /// Style (cycling, with live preview), Size and Brightness (live preview),
-    /// Delay, Placement, Position.
+    /// Delay, Placement, Margin, Position.
     private func subtitlesTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> CardTrackListView {
         CardTrackListView(
             header: "Subtitles", rows: [],
@@ -1973,6 +1973,16 @@ class PlayerContainerViewController: UIViewController {
                         let next = SubtitlePlacement.current.toggled
                         SubtitlePlacement.current = next
                         self?.captionOverlay?.placement = next
+                    },
+                    usesArrowKeys: true),
+                // The same setting as Settings → Subtitle Margin.
+                CardStepperConfig(
+                    title: "Margin",
+                    value: { [weak self] in (self?.captionOverlay?.margin ?? .current).title },
+                    onStep: { [weak self] _ in
+                        let next = SubtitleMargin.current.toggled
+                        SubtitleMargin.current = next
+                        self?.captionOverlay?.margin = next
                     },
                     usesArrowKeys: true),
                 CardStepperConfig(

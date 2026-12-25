@@ -542,6 +542,18 @@ final class CaptionOverlayView: UIView {
                                     margin: margin)
     }
 
+    /// Below Picture with the rail hidden: the caption block centred in the
+    /// bar (`CaptionBaseline.centredInBar`), or nil to rest on the band's
+    /// bottom line (In Picture, no bar, a block taller than the bar).
+    private func centredBandInset(in size: CGSize, blockHeight: CGFloat) -> CGFloat? {
+        guard placement == .belowPicture, !controlsVisible else { return nil }
+        return CaptionBaseline.centredInBar(container: size,
+                                            picture: pictureRect(in: size),
+                                            blockHeight: blockHeight,
+                                            heightOffset: SubtitleAdjustments.heightOffset(forUnits: heightUnits),
+                                            margin: margin)
+    }
+
     /// Where the band would sit In Picture with no Position offset: the line
     /// bitmap and libass cues were authored against, so they move by the
     /// difference between it and the real band.
@@ -560,6 +572,15 @@ final class CaptionOverlayView: UIView {
     var lowestUsefulHeightUnits: Int {
         let size = bounds.size
         guard size.width > 0, size.height > 0 else { return -SubtitleAdjustments.heightUnitMax }
+        // A two-line block centred in the bar can still come down to the margin.
+        let twoLines = twoLineHeight(pointSize: baseFontSize(in: size), scale: textSizeScale)
+        if placement == .belowPicture,
+           let centred = CaptionBaseline.centredInBar(container: size, picture: pictureRect(in: size),
+                                                      blockHeight: twoLines, heightOffset: 0, margin: margin) {
+            let room = centred - CaptionBaseline.safeInset(container: size, margin: margin)
+            let units = Int((max(0, room) / SubtitleAdjustments.heightUnitPt).rounded(.up))
+            return -min(units, SubtitleAdjustments.heightUnitMax)
+        }
         return CaptionBaseline.lowestUsefulUnits(container: size,
                                                  picture: pictureRect(in: size),
                                                  placement: placement,
@@ -629,10 +650,14 @@ final class CaptionOverlayView: UIView {
     private func layoutDefaultBand(_ boxes: [CaptionBoxView], in size: CGSize, pointSize: CGFloat) {
         guard !boxes.isEmpty else { return }
         let maxWidth = size.width * Metrics.bandMaxWidthFraction
-        var bottom = size.height - bottomPadding(in: size)
-        for box in boxes.reversed() {
+        let fittedSizes = boxes.map { box -> CGSize in
             box.apply(pointSize: pointSize)
-            let fitted = box.fittingSize(maxWidth: maxWidth)
+            return box.fittingSize(maxWidth: maxWidth)
+        }
+        let blockHeight = fittedSizes.reduce(0) { $0 + $1.height }
+            + Metrics.cueSpacing * CGFloat(max(0, boxes.count - 1))
+        var bottom = size.height - (centredBandInset(in: size, blockHeight: blockHeight) ?? bottomPadding(in: size))
+        for (box, fitted) in zip(boxes, fittedSizes).reversed() {
             box.frame = CGRect(x: ((size.width - fitted.width) / 2).rounded(),
                                y: (bottom - fitted.height).rounded(),
                                width: fitted.width,
