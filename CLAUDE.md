@@ -479,6 +479,13 @@ Key components:
   gap and the margin, Position shifting the block. A block taller than that
   space (by more than `centredFitTolerance`, 2 pt) rests on `bottomInset`'s line
   as before. In Picture stays bottom-anchored.
+- **`CaptionOverlayView` fills the screen outside the picture with black**
+  (`barFills`, below every cue). Measured on Living Room (Sony A90K, Dolby
+  Vision and SDR, any TV picture mode): a one-line caption alone in the bar
+  under a letterboxed picture was missing from the Apple TV's output on some
+  plays, while every screenshot showed it, and never once the bar held
+  something that stays. Don't remove the fill because the bars already look
+  black: that is the point of it.
 - **Subtitle brightness is saved twice, for HDR/Dolby Vision and for SDR**
   (`SubtitleBrightness`, 50-100%, Settings and Quick Adjust). It dims text
   captions only: the text and any light edge colour, never a black outline,

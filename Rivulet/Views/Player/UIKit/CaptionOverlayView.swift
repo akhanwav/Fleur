@@ -352,6 +352,19 @@ final class CaptionOverlayView: UIView {
     /// libass layer for ASS/SSA tracks, below every text and bitmap cue.
     private let assView: ASSOverlayView
 
+    /// Solid black over the screen outside the picture, below every cue.
+    /// Measured on Living Room: a one-line caption alone in the black bar
+    /// under a letterboxed picture was missing from the Apple TV's output on
+    /// some plays (present in every screenshot, so after the app's own
+    /// drawing), and never once the bar held something that stays. The bars
+    /// are black already, so this changes nothing visible.
+    private let barFills: [UIView] = (0..<4).map { _ in
+        let view = UIView()
+        view.backgroundColor = .black
+        view.isHidden = true
+        return view
+    }
+
     private var textCues: [(view: CaptionBoxView, placement: AetherSubtitleCue.TextPlacement?)] = []
     private var bitmapCues: [(view: UIImageView, position: CGRect)] = []
 
@@ -372,6 +385,7 @@ final class CaptionOverlayView: UIView {
 
         backgroundColor = .clear
         isUserInteractionEnabled = false
+        barFills.forEach(addSubview)
         addSubview(assView)
 
         // The model publishes the active SET, and only when it differs, so this
@@ -467,6 +481,7 @@ final class CaptionOverlayView: UIView {
     }
 
     static let previewText = "Subtitles will look like this."
+
 
     // MARK: Geometry
 
@@ -608,6 +623,7 @@ final class CaptionOverlayView: UIView {
         assView.storageSize = videoSize
         assView.linePosition = assLinePosition(in: size, rect: rect)
         assView.frame = rect
+        layoutBarFills(around: rect, in: size)
 
         // `SubtitleImage.position` is normalized against the SOURCE VIDEO
         // FRAME, not the player's bounds — upstream is explicit that a host
@@ -641,6 +657,23 @@ final class CaptionOverlayView: UIView {
         for entry in placed {
             guard let placement = entry.placement else { continue }
             layoutPlaced(entry.view, placement: placement, in: size, rect: rect, pointSize: pointSize)
+        }
+    }
+
+    /// The four bands around the picture (top, bottom, left, right), each
+    /// shown only when it has height and width. Nothing while the video size
+    /// is unknown: the rect is then the whole screen.
+    private func layoutBarFills(around rect: CGRect, in size: CGSize) {
+        let frames = videoSize == .zero ? [] : [
+            CGRect(x: 0, y: 0, width: size.width, height: rect.minY),
+            CGRect(x: 0, y: rect.maxY, width: size.width, height: size.height - rect.maxY),
+            CGRect(x: 0, y: rect.minY, width: rect.minX, height: rect.height),
+            CGRect(x: rect.maxX, y: rect.minY, width: size.width - rect.maxX, height: rect.height)
+        ]
+        for (index, fill) in barFills.enumerated() {
+            let frame = index < frames.count ? frames[index].integral : .zero
+            fill.frame = frame
+            fill.isHidden = frame.width < 1 || frame.height < 1
         }
     }
 

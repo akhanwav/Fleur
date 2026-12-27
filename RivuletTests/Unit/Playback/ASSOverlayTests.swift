@@ -27,7 +27,7 @@ final class ASSOverlayTests: XCTestCase {
     }
 
     private func captionBoxes(in overlay: CaptionOverlayView) -> Int {
-        overlay.subviews.filter { !($0 is ASSOverlayView) }.count
+        overlay.subviews.filter { $0 is CaptionBoxView || $0 is UIImageView }.count
     }
 
     private func makeOverlay(style: CaptionStyle? = nil) -> (CaptionOverlayView, SubtitleModel) {

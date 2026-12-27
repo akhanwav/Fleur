@@ -121,7 +121,7 @@ final class CaptionWidthTests: XCTestCase {
         overlay.frame = CGRect(origin: .zero, size: screen)
         model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10, body: .text(text), placement: placement)])
         overlay.layoutIfNeeded()
-        return overlay.subviews.filter { !($0 is ASSOverlayView) }.map { box in
+        return overlay.subviews.filter { $0 is CaptionBoxView || $0 is UIImageView }.map { box in
             let label = box.subviews.compactMap { $0 as? UILabel }.first
             return (box.frame, label?.attributedText?.string ?? "")
         }
@@ -290,7 +290,7 @@ final class SubtitleSizeAndMarginTests: XCTestCase {
         model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10,
                                               body: .text("Two lines\nof dialogue"), placement: nil)])
         overlay.layoutIfNeeded()
-        return overlay.subviews.first { !($0 is ASSOverlayView) }?.frame ?? .zero
+        return overlay.subviews.first { $0 is CaptionBoxView || $0 is UIImageView }?.frame ?? .zero
     }
 
     func test_overlay_sizeAndMarginMoveTheTwoLineCueOffThePicture() {
@@ -354,7 +354,7 @@ final class CaptionCentredInBarTests: XCTestCase {
             overlay.margin = .standard
             model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10, body: .text("One line"), placement: nil)])
             overlay.layoutIfNeeded()
-            return overlay.subviews.first { !($0 is ASSOverlayView) }?.frame ?? .zero
+            return overlay.subviews.first { $0 is CaptionBoxView || $0 is UIImageView }?.frame ?? .zero
         }
         let below = frame(.belowPicture)
         let top = picture.maxY + gap, floorY = 1080 - 60.0
@@ -381,7 +381,7 @@ final class CaptionCentredToleranceTests: XCTestCase {
         model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10,
                                               body: .text("- My Lord.\n- Muad'Dib."), placement: nil)])
         overlay.layoutIfNeeded()
-        let frame = try XCTUnwrap(overlay.subviews.first { !($0 is ASSOverlayView) }?.frame)
+        let frame = try XCTUnwrap(overlay.subviews.first { $0 is CaptionBoxView || $0 is UIImageView }?.frame)
 
         let picture = CGRect(x: 0, y: 1080 * baked.top, width: 1920, height: 1080 * (1 - baked.top - baked.bottom))
         let gap = 1080 * CaptionBaseline.belowPictureGapFraction

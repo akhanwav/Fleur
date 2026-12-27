@@ -111,9 +111,9 @@ final class CaptionOverlayPlacementTests: XCTestCase {
         overlay.isHidden = true
         model.update(cues: [AetherSubtitleCue(id: 1, startTime: 0, endTime: 10, body: .text("Caption"), placement: nil)])
         XCTAssertEqual(model.activeCues.count, 1)
-        XCTAssertTrue(overlay.subviews.allSatisfy { $0 is ASSOverlayView })
+        XCTAssertFalse(overlay.subviews.contains { $0 is CaptionBoxView || $0 is UIImageView })
         overlay.isHidden = false
-        XCTAssertEqual(overlay.subviews.filter { !($0 is ASSOverlayView) }.count, 1)
+        XCTAssertEqual(overlay.subviews.filter { $0 is CaptionBoxView || $0 is UIImageView }.count, 1)
     }
 
     // MARK: Helper
@@ -139,8 +139,42 @@ final class CaptionOverlayPlacementTests: XCTestCase {
         ])
         overlay.layoutIfNeeded()
 
-        let captions = overlay.subviews.filter { !($0 is ASSOverlayView) }
+        let captions = overlay.subviews.filter { $0 is CaptionBoxView || $0 is UIImageView }
         XCTAssertEqual(captions.count, 1)
         return captions.first?.frame ?? .zero
+    }
+}
+
+/// Black over the screen outside the picture. A one-line caption alone in the
+/// bar under a letterboxed picture went missing from the Apple TV's output on
+/// some plays, never once the bar held something that stays.
+@MainActor
+final class CaptionBarFillTests: XCTestCase {
+
+    private func fills(videoSize: CGSize) -> [CGRect] {
+        let overlay = CaptionOverlayView(model: SubtitleModel(), videoSize: videoSize)
+        overlay.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        overlay.layoutIfNeeded()
+        return overlay.subviews
+            .filter { type(of: $0) == UIView.self && !$0.isHidden && $0.backgroundColor == .black }
+            .map(\.frame)
+    }
+
+    func test_letterboxedPicture_fillsTheBarsAboveAndBelow() {
+        // 3840x1740 (about 2.2:1): the picture spans y 105...975.
+        XCTAssertEqual(Set(fills(videoSize: CGSize(width: 3840, height: 1740)).map { "\($0)" }),
+                       ["\(CGRect(x: 0, y: 0, width: 1920, height: 105))",
+                        "\(CGRect(x: 0, y: 975, width: 1920, height: 105))"])
+    }
+
+    func test_pillarboxedPicture_fillsTheSides() {
+        let frames = fills(videoSize: CGSize(width: 1440, height: 1080))
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertTrue(frames.allSatisfy { $0.width == 240 && $0.height == 1080 })
+    }
+
+    func test_fullScreenOrUnknownPicture_fillsNothing() {
+        XCTAssertTrue(fills(videoSize: CGSize(width: 3840, height: 2160)).isEmpty)
+        XCTAssertTrue(fills(videoSize: .zero).isEmpty)
     }
 }
