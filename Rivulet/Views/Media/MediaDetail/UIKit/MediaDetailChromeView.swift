@@ -981,25 +981,38 @@ final class MediaDetailChromeView: UIView {
         guard let target = trackTarget(), let host = hostViewController else { return }
         let tracks = Self.subtitleTracks(of: target)
         let current = Self.currentSubtitle(in: tracks, choice: trackChoice)
-        let off = TileMenuAction(title: "Off", systemImage: current == nil ? "checkmark.circle.fill" : "circle",
-                                 id: "off") { [weak self] in self?.chooseSubtitle(nil, target: target) }
         // "English SDH · SRT · OpenSubtitles · Downloaded · <release>": the
-        // focused row scrolls what doesn't fit.
-        let rows = tracks.map { track in
-            TileMenuAction(title: [SubtitleLabels.title(track), SubtitleLabels.detail(track)].joined(separator: " · "),
-                           systemImage: track.id == current?.id ? "checkmark.circle.fill" : "circle",
-                           id: track.id) { [weak self] in
-                self?.chooseSubtitle(track, target: target)
+        // focused row scrolls what doesn't fit. The order is
+        // `SubtitleMenuOrder`'s, as in the player: the selected one, the
+        // player's own search and downloads, then English, Off and the rest.
+        // Search is Plex's on a server this account administers,
+        // OpenSubtitles and SubSource on any.
+        let showsSearch = Self.server(for: target).map {
+            SubtitleSearch.isOffered(serverURL: $0.serverURL, token: $0.authToken)
+        } ?? false
+        let groups = SubtitleMenuOrder.groups(
+            tracks, offSelected: current == nil, showsSearch: showsSearch,
+            isSelected: { $0.id == current?.id }, isDownloaded: { $0.origin?.isDownloaded == true },
+            language: \.language)
+        let sections = groups.map { group in
+            group.map { entry -> TileMenuAction in
+                switch entry {
+                case .off:
+                    return TileMenuAction(title: "Off", systemImage: current == nil ? "checkmark.circle.fill" : "circle",
+                                          id: "off") { [weak self] in self?.chooseSubtitle(nil, target: target) }
+                case .search:
+                    return TileMenuAction(title: "Search Subtitles…", systemImage: "magnifyingglass", id: "search") {
+                        [weak self, weak button] in self?.searchSubtitles(target: target, from: button)
+                    }
+                case .track(let track):
+                    return TileMenuAction(
+                        title: [SubtitleLabels.title(track), SubtitleLabels.detail(track)].joined(separator: " · "),
+                        systemImage: track.id == current?.id ? "checkmark.circle.fill" : "circle",
+                        id: track.id) { [weak self] in
+                        self?.chooseSubtitle(track, target: target)
+                    }
+                }
             }
-        }
-        // The player's own search: Plex's on a server this account
-        // administers, OpenSubtitles and SubSource on any.
-        var sections = [[off] + rows]
-        if let server = Self.server(for: target),
-           SubtitleSearch.isOffered(serverURL: server.serverURL, token: server.authToken) {
-            sections.append([TileMenuAction(title: "Search Subtitles…", systemImage: "magnifyingglass", id: "search") {
-                [weak self, weak button] in self?.searchSubtitles(target: target, from: button)
-            }])
         }
         present(sections, title: "Subtitles", focusing: current?.id ?? "off", from: button, host: host)
     }

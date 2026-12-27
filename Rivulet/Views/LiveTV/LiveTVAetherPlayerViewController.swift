@@ -1468,7 +1468,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
                 value: { [weak self] in SubtitleAdjustments.formattedDelay(self?.subtitleDelaySeconds ?? 0) },
                 onStep: { [weak self] step in self?.adjustSubtitleDelay(bySteps: step) }),
             CardStepperConfig(
-                title: "Height",
+                title: "Position",
                 value: { [weak self] in
                     SubtitleAdjustments.formattedHeight(self?.subtitleHeightUnits ?? 0)
                 },

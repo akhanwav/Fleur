@@ -50,6 +50,8 @@ nonisolated struct SubtitleSearchContext: Sendable {
     /// against these where the file's name doesn't say.
     var frameRate: Double? = nil
     var resolution: String? = nil
+    /// The provider ids of Plex search picks the file already has.
+    var downloadedSourceKeys: Set<String> = []
     var codec: String? = nil
     var isAnime = false
 
@@ -167,6 +169,7 @@ enum SubtitleSearch {
         context.resolution = version?.videoResolution.flatMap(Self.resolution)
         context.codec = version?.videoCodec.flatMap(Self.codec)
         context.isAnime = genres.contains("anime") || (genres.contains("animation") && japaneseAudio)
+        context.downloadedSourceKeys = Set(part?.Stream?.filter(\.isSubtitle).compactMap(\.sourceKey) ?? [])
         return context
     }
 
@@ -209,6 +212,8 @@ enum SubtitleSearch {
         results.file = facts
         results.fileName = context.fileName
         results.isAnime = context.isAnime
+        let local = LocalSubtitleStore.subtitles(server: context.serverKey, ratingKey: context.ratingKey)
+        results.candidates = markingDownloaded(results.candidates, sourceKeys: context.downloadedSourceKeys, local: local)
         results.candidates = SubtitleSort.sorted(results.candidates.map { candidate in
             var scored = candidate
             let info = candidate.info
@@ -221,6 +226,26 @@ enum SubtitleSearch {
         print("[SubtitleSearch] \(results.candidates.count) results "
               + "(\(results.candidates.filter(\.isHashMatch).count) exact), notices: \(results.notices)")
         return results
+    }
+
+    /// Flags results already downloaded for this title, by what a download
+    /// keeps: a Plex pick's provider id, or a stored file's source, release
+    /// and SDH flag (the identity `LocalSubtitleStore.save` replaces on).
+    static func markingDownloaded(_ candidates: [SubtitleCandidate], sourceKeys: Set<String>,
+                                  local: [LocalSubtitle]) -> [SubtitleCandidate] {
+        candidates.map { candidate in
+            var marked = candidate
+            switch candidate.payload {
+            case .plex(let stream):
+                marked.isDownloaded = stream.sourceKey.map(sourceKeys.contains) ?? false
+            case .openSubtitles, .subSource:
+                marked.isDownloaded = local.contains {
+                    $0.origin == candidate.origin && $0.release == candidate.release
+                        && $0.isHearingImpaired == candidate.isHearingImpaired
+                }
+            }
+            return marked
+        }
     }
 
     private static func searchPlex(_ context: SubtitleSearchContext) async -> SubtitleSearchResults {

@@ -76,6 +76,14 @@ final class QuickAdjustNavigatorTests: XCTestCase {
         XCTAssertEqual(nav.move(.left), .moved(P(column: 0, row: 2)), "Left moves columns again")
     }
 
+    func test_twoValueSetting_switchesOnSelectWithoutEditing() {
+        var nav = Nav(columns: [[.flip, .setting]])
+        _ = nav.enter()
+        XCTAssertEqual(nav.select(), .step(1))
+        XCTAssertFalse(nav.isEditing)
+        XCTAssertEqual(nav.move(.down), .moved(P(column: 0, row: 1)), "no edit mode to leave")
+    }
+
     func test_selectOnATrack_activatesWithoutEditing() {
         var nav = subtitlesNavigator()
         _ = nav.enter()
@@ -215,6 +223,29 @@ final class QuickAdjustColumnsViewTests: XCTestCase {
         XCTAssertEqual(ordered.map(\.navigationKind), [.choice, .text, .choice, .choice])
     }
 
+    func test_twoValueSetting_selectFlipsLive() {
+        var steps: [Int] = []
+        let view = QuickAdjustColumnsView(columns: [[QuickAdjustSection(header: "Position", items: [
+            .setting(QuickAdjustSetting(title: "Margin", value: { "" }, onStep: { steps.append($0) }, flips: true)),
+        ])]])
+        let margin = QuickAdjustNavigator.Position(column: 0, row: 0)
+        view.handle(.select, at: margin)
+        view.handle(.select, at: margin)
+        XCTAssertEqual(steps, [1, 1])
+        XCTAssertFalse(view.handleMenuPress(), "no edit is open for Back to finish")
+    }
+
+    func test_englishTracks_comeFirstInTheirOwnOrder() {
+        let tracks = [
+            MediaTrack(id: 1, name: "French", languageCode: "fra"),
+            MediaTrack(id: 2, name: "English SDH", languageCode: "eng", isHearingImpaired: true),
+            MediaTrack(id: 3, name: "Spanish", languageCode: "spa"),
+            MediaTrack(id: 4, name: "English Forced", language: "English", isForced: true),
+            MediaTrack(id: 5, name: "English (US)", languageCode: "en-US"),
+        ]
+        XCTAssertEqual(PlayerContainerViewController.englishFirst(tracks).map(\.id), [2, 4, 5, 1, 3])
+    }
+
     func test_everyTab_takesTheTallestSettingsColumn() {
         let settings = (0..<7).map { i in
             QuickAdjustItem.setting(QuickAdjustSetting(title: "S\(i)", value: { "" }, onStep: { _ in }))
@@ -231,6 +262,31 @@ final class QuickAdjustColumnsViewTests: XCTestCase {
         ])
         XCTAssertEqual(panel.contentHeight, subtitles.settingsHeight, accuracy: 0.5, "every setting shows")
         XCTAssertLessThan(panel.contentHeight, subtitles.naturalHeight, "the long track list scrolls")
+    }
+
+    func test_selectedTrack_staysAboveTheScrollingList() {
+        let tracks = (0..<20).map { i in QuickAdjustItem.track(title: "T\(i)", detail: nil, isSelected: i == 0, onSelect: {}) }
+        let view = QuickAdjustColumnsView(columns: [
+            [QuickAdjustSection(header: "Tracks", items: PlayerContainerViewController.selectedFirst(tracks))],
+        ])
+        view.limitHeight(to: 300)
+        view.frame = CGRect(x: 0, y: 0, width: QuickAdjustColumnsView.Metrics.width, height: 300)
+        view.layoutIfNeeded()
+        let scroll = try? XCTUnwrap(firstScrollView(in: view))
+        let selectedRow = allSubviews(of: view).compactMap { $0 as? QuickAdjustRowView }
+            .first { $0.item.isSelectedTrack }
+        XCTAssertNotNil(selectedRow)
+        XCTAssertFalse(selectedRow!.isDescendant(of: scroll!), "the selected track is not in the scrolling list")
+        XCTAssertLessThan(selectedRow!.convert(selectedRow!.bounds, to: view).maxY,
+                          scroll!.convert(scroll!.bounds, to: view).minY + 1, "it sits above the list")
+    }
+
+    private func allSubviews(of view: UIView) -> [UIView] {
+        view.subviews + view.subviews.flatMap(allSubviews)
+    }
+
+    private func firstScrollView(in view: UIView) -> UIScrollView? {
+        allSubviews(of: view).first { $0 is UIScrollView } as? UIScrollView
     }
 
     func test_subtitleTracks_selectedThenSearchAndDownloadsThenTheRest() {

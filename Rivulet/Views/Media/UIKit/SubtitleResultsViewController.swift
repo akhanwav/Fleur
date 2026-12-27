@@ -21,6 +21,19 @@ struct SubtitleTableState {
     var sdh: Bool?
     var showsOtherEpisodes = false
     var sort: SubtitleSort = .percent
+    /// The sort's other direction: Z to A, fewest first. A second click on
+    /// the sorted header flips it.
+    var sortReversed = false
+
+    /// A header click: a new column sorts its usual way; the sorted one flips.
+    mutating func sortTapped(_ tapped: SubtitleSort) {
+        if tapped == sort {
+            sortReversed.toggle()
+        } else {
+            sort = tapped
+            sortReversed = false
+        }
+    }
 
     /// For an episode, a result for another episode (or season) is hidden
     /// until "Show Other Episodes"; a pack of its season stays.
@@ -38,7 +51,7 @@ struct SubtitleTableState {
                 && (sdh == nil || c.isSDH == sdh)
                 && (showsOtherEpisodes || !Self.isOtherEpisode(c, file: file))
         }
-        return SubtitleSort.sorted(kept, by: sort)
+        return SubtitleSort.sorted(kept, by: sort, reversed: sortReversed)
     }
 
     static func languageKey(_ candidate: SubtitleCandidate) -> String {
@@ -72,19 +85,40 @@ enum SubtitleColumn: CaseIterable {
         case .match: .match
         case .downloads: .downloads
         case .rating: .rating
+        case .source: .source
+        case .release: .release
+        case .sdh: .sdh
         default: nil
         }
     }
 
-    /// Fixed widths; Release takes what is left.
-    private var width: CGFloat {
+    /// Wide enough for the column's sort button with its arrow, so a sorted
+    /// header never runs into the next one; Release takes what is left.
+    var width: CGFloat {
+        guard self != .release else { return 0 }
+        return max(baseWidth, Self.buttonWidths[self].map { $0 - Self.buttonClearance } ?? 0)
+    }
+
+    /// A header button starts 14 pt left of its column so its title lines up
+    /// with the cells; this keeps 8 pt between it and the next one.
+    private static let buttonClearance: CGFloat = gap - 8
+
+    /// Each sort button's width with its arrow showing, measured once.
+    private static let buttonWidths: [SubtitleColumn: CGFloat] = Dictionary(uniqueKeysWithValues:
+        allCases.filter { $0.sort != nil }.map { column in
+            let button = SubtitleResultsViewController.headerButton(for: column)
+            button.configuration?.image = UIImage(systemName: "chevron.down")
+            return (column, button.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width)
+        })
+
+    private var baseWidth: CGFloat {
         switch self {
         case .release: 0
-        case .episode: 150
-        case .language: 150
-        case .type: 175
+        case .episode: 130
+        case .language: 140
+        case .type: 160
         case .sdh: 90
-        case .source: 180
+        case .source: 150
         case .downloads: 135
         case .rating: 95
         case .match: 135
@@ -357,7 +391,8 @@ final class SubtitleResultsViewController: UIViewController, UICollectionViewDat
         }
         for (column, button) in headerButtons {
             let sorted = column.sort == state.sort
-            button.configuration?.image = sorted ? UIImage(systemName: "chevron.down") : nil
+            button.configuration?.image = sorted
+                ? UIImage(systemName: state.sortReversed ? "chevron.up" : "chevron.down") : nil
             button.isOn = sorted
         }
     }
@@ -376,21 +411,10 @@ final class SubtitleResultsViewController: UIViewController, UICollectionViewDat
     private func buildHeader() {
         for column in columns {
             if column.sort != nil {
-                let button = MusicChrome.pill(title: column.title, symbol: nil, height: 54)
-                button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
-                button.configuration?.imagePlacement = .trailing
-                button.configuration?.imagePadding = 6
-                button.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-                    var a = a
-                    a.font = .systemFont(ofSize: 23, weight: .semibold)
-                    return a
-                }
-                button.configuration?.preferredSymbolConfigurationForImage =
-                    UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
-                button.focusOutset = 2
+                let button = Self.headerButton(for: column)
                 button.addAction(UIAction { [weak self] _ in
                     guard let self, let sort = column.sort else { return }
-                    self.state.sort = sort
+                    self.state.sortTapped(sort)
                     self.reload()
                 }, for: .primaryActionTriggered)
                 headerButtons[column] = button
@@ -408,6 +432,25 @@ final class SubtitleResultsViewController: UIViewController, UICollectionViewDat
                 headerRow.addSubview(label)
             }
         }
+    }
+
+    /// A sortable column's header: a pill naming it, with an arrow while sorted.
+    static func headerButton(for column: SubtitleColumn) -> MusicPillButton {
+        let button = MusicChrome.pill(title: column.title, symbol: nil, height: 54)
+        // 14 leading lines the title up with the cells; the trailing side is
+        // tighter so the arrow costs the row as little as it can.
+        button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 8)
+        button.configuration?.imagePlacement = .trailing
+        button.configuration?.imagePadding = 5
+        button.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+            var a = a
+            a.font = .systemFont(ofSize: 23, weight: .semibold)
+            return a
+        }
+        button.configuration?.preferredSymbolConfigurationForImage =
+            UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+        button.focusOutset = 2
+        return button
     }
 
     private func layoutHeader() {
@@ -519,6 +562,10 @@ final class SubtitleResultCell: UICollectionViewCell {
     private let background = UIView()
     private let releaseClip = UIView()
     private let releaseLabel = UILabel()
+    /// A tick before the release: already downloaded for this title.
+    private let downloadedMark = UIImageView(image: UIImage(
+        systemName: "checkmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold)))
+    private static let markWidth: CGFloat = 40
     private var labels: [SubtitleColumn: UILabel] = [:]
     private var columns: [SubtitleColumn] = []
     private var cleanName = ""
@@ -534,6 +581,9 @@ final class SubtitleResultCell: UICollectionViewCell {
         releaseClip.addSubview(releaseLabel)
         contentView.addSubview(releaseClip)
         releaseLabel.font = .systemFont(ofSize: 28, weight: .medium)
+        downloadedMark.contentMode = .center
+        downloadedMark.isHidden = true
+        contentView.addSubview(downloadedMark)
         for column in SubtitleColumn.allCases where column != .release {
             let label = UILabel()
             label.font = .systemFont(ofSize: 26, weight: column == .percent ? .bold : .regular)
@@ -554,6 +604,7 @@ final class SubtitleResultCell: UICollectionViewCell {
         // Shortened only when the group is known: "AMZN WEB-DL" alone says less than the name.
         cleanName = info.group != nil ? (info.cleanName ?? fullName) : fullName
         isStrong = c.matchPercent >= 90
+        downloadedMark.isHidden = !c.isDownloaded
         labels[.episode]?.text = Self.episode(c, info)
         labels[.language]?.text = TrackLabels.languageName(c.language) ?? "—"
         labels[.type]?.text = c.kind.label(isAnime: isAnime)
@@ -586,7 +637,9 @@ final class SubtitleResultCell: UICollectionViewCell {
         let frames = SubtitleColumn.frames(width: contentView.bounds.width, columns: columns)
         let h = contentView.bounds.height
         if let f = frames[.release] {
-            releaseClip.frame = CGRect(x: f.x, y: 0, width: f.width, height: h)
+            let mark = downloadedMark.isHidden ? 0 : Self.markWidth
+            downloadedMark.frame = CGRect(x: f.x, y: 0, width: Self.markWidth - 8, height: h)
+            releaseClip.frame = CGRect(x: f.x + mark, y: 0, width: f.width - mark, height: h)
             layoutRelease()
         }
         for (column, label) in labels {
@@ -616,6 +669,7 @@ final class SubtitleResultCell: UICollectionViewCell {
         transform = focused ? CGAffineTransform(scaleX: 1.01, y: 1.01) : .identity
         let text: UIColor = focused ? UIColor(white: 0.08, alpha: 1) : .white
         releaseLabel.textColor = text
+        downloadedMark.tintColor = focused ? UIColor(red: 0, green: 0.45, blue: 0.15, alpha: 1) : .systemGreen
         for (column, label) in labels {
             label.textColor = column == .percent && isStrong
                 ? (focused ? UIColor(red: 0, green: 0.45, blue: 0.15, alpha: 1) : .systemGreen)

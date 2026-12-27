@@ -17,6 +17,9 @@ struct QuickAdjustSetting {
     var changePublisher: AnyPublisher<Void, Never>? = nil
     var onBeginEditing: (() -> Void)? = nil
     var onEndEditing: (() -> Void)? = nil
+    /// Two values (Zoom, Placement, Margin): Select switches to the other one
+    /// at once, with no edit mode.
+    var flips: Bool = false
 }
 
 enum QuickAdjustItem {
@@ -33,7 +36,7 @@ enum QuickAdjustItem {
 
     var navigationKind: QuickAdjustNavigator.Kind {
         switch self {
-        case .setting: return .setting
+        case .setting(let setting): return setting.flips ? .flip : .setting
         case .track, .action, .toggle: return .choice
         case .text, .separator: return .text
         }
@@ -57,7 +60,7 @@ struct QuickAdjustSection {
 /// code: inside the top panel the focus engine never proposes a sibling (see
 /// `PlayerTopPanelView`'s header), so the rows hand presses and swipes to this.
 struct QuickAdjustNavigator {
-    enum Kind: Equatable { case setting, choice, text }
+    enum Kind: Equatable { case setting, flip, choice, text }
     enum Direction: Equatable { case up, down, left, right }
 
     struct Position: Hashable {
@@ -146,6 +149,8 @@ struct QuickAdjustNavigator {
         case .setting:
             isEditing = true
             return .beganEditing
+        case .flip:
+            return .step(1)
         case .choice:
             return .activate(focus)
         case .text:
@@ -233,7 +238,7 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
         static let detailFont = UIFont.systemFont(ofSize: 24, weight: .medium)
         static let headerFont = UIFont.systemFont(ofSize: 21, weight: .semibold)
         static let rowHeight: CGFloat = 58
-        static let twoLineRowHeight: CGFloat = 90
+        static let twoLineRowHeight: CGFloat = 96
         static let rowSpacing: CGFloat = 5
         static let headerHeight: CGFloat = 30
         static let sectionGap: CGFloat = 12
@@ -256,6 +261,10 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
     private var scrollViews: [UIScrollView] = []
     private var columnHeights: [NSLayoutConstraint] = []
     private var naturalHeights: [CGFloat] = []
+    private var scrollHeights: [CGFloat] = []
+    private var pinnedHeights: [CGFloat] = []
+    /// Items held above a column's scrolling list (the selected track, its line).
+    private var pinnedCounts: [Int] = []
     /// Rows that open a section, per column: scrolling to one shows its header too.
     private var sectionStarts: [Set<Int>] = []
     private let repeater = HoldRepeater()
@@ -295,7 +304,21 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
         ])
 
         var stacks: [UIStackView] = []
+        var pinnedStacks: [UIStackView] = []
         for (columnIndex, sections) in columns.enumerated() {
+            // A track list keeps its header, the selected track and the line
+            // under it fixed above the rest, which scrolls beneath them.
+            let items = columnItems[columnIndex]
+            let pinCount: Int
+            if items.count > 2, items[0].isSelectedTrack, case .separator = items[1] { pinCount = 2 } else { pinCount = 0 }
+            pinnedCounts.append(pinCount)
+            let pinned = UIStackView()
+            pinned.axis = .vertical
+            pinned.spacing = Metrics.rowSpacing
+            pinned.isLayoutMarginsRelativeArrangement = true
+            pinned.directionalLayoutMargins = NSDirectionalEdgeInsets(
+                top: Metrics.columnInset, leading: Metrics.columnInset, bottom: 0, trailing: Metrics.columnInset)
+            pinned.isHidden = pinCount == 0
             let scroll = UIScrollView()
             scroll.clipsToBounds = true
             scroll.showsVerticalScrollIndicator = false
@@ -326,17 +349,18 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
                 if sectionIndex > 0, let last = stack.arrangedSubviews.last {
                     stack.setCustomSpacing(Metrics.sectionGap, after: last)
                 }
-                stack.addArrangedSubview(header)
+                (pinCount > 0 && sectionIndex == 0 ? pinned : stack).addArrangedSubview(header)
                 for item in section.items {
                     let index = itemIndex
                     itemIndex += 1
+                    let target = index < pinCount ? pinned : stack
                     if case .text(let text) = item {
-                        stack.addArrangedSubview(Self.textRow(text))
+                        target.addArrangedSubview(Self.textRow(text))
                         views.append(nil)
                         continue
                     }
                     if case .separator = item {
-                        stack.addArrangedSubview(Self.separatorRow())
+                        target.addArrangedSubview(Self.separatorRow())
                         views.append(nil)
                         continue
                     }
@@ -350,7 +374,7 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
                             .sink { [weak view] in view?.refreshValue() }
                             .store(in: &cancellables)
                     }
-                    stack.addArrangedSubview(view)
+                    target.addArrangedSubview(view)
                     views.append(view)
                 }
             }
@@ -358,20 +382,29 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
             sectionStarts.append(starts)
             scrollViews.append(scroll)
             stacks.append(stack)
-            row.addArrangedSubview(scroll)
+            pinnedStacks.append(pinned)
+            let column = UIStackView(arrangedSubviews: [pinned, scroll])
+            column.axis = .vertical
+            row.addArrangedSubview(column)
         }
 
         // Each column hugs its rows until the panel sets a height
         // (`limitHeight`); past that, it scrolls.
-        naturalHeights = columns.indices.map { column -> CGFloat in
-            stacks[column].systemLayoutSizeFitting(
-                CGSize(width: Metrics.columnWidth - 2 * Metrics.columnInset,
-                       height: UIView.layoutFittingCompressedSize.height),
+        func fitted(_ view: UIView, width: CGFloat) -> CGFloat {
+            view.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel).height + 2 * Metrics.columnInset
+                verticalFittingPriority: .fittingSizeLevel).height
         }
+        pinnedHeights = columns.indices.map { column in
+            pinnedCounts[column] > 0 ? fitted(pinnedStacks[column], width: Metrics.columnWidth) : 0
+        }
+        scrollHeights = columns.indices.map { column in
+            fitted(stacks[column], width: Metrics.columnWidth - 2 * Metrics.columnInset) + 2 * Metrics.columnInset
+        }
+        naturalHeights = columns.indices.map { pinnedHeights[$0] + scrollHeights[$0] }
         for (column, scroll) in scrollViews.enumerated() {
-            let height = scroll.heightAnchor.constraint(equalToConstant: naturalHeights[column])
+            let height = scroll.heightAnchor.constraint(equalToConstant: scrollHeights[column])
             height.isActive = true
             columnHeights.append(height)
         }
@@ -391,7 +424,7 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
     /// Every column stops at `height` and scrolls the rest.
     func limitHeight(to height: CGFloat) {
         for (column, constraint) in columnHeights.enumerated() {
-            constraint.constant = min(naturalHeights[column], height)
+            constraint.constant = max(0, min(scrollHeights[column], height - pinnedHeights[column]))
         }
     }
 
@@ -403,7 +436,8 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
         container.addSubview(line)
         line.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(equalToConstant: 9),
+            // Clear of a focused row's growth and shadow above it.
+            container.heightAnchor.constraint(equalToConstant: 17),
             line.heightAnchor.constraint(equalToConstant: 1),
             line.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             line.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: QuickAdjustRowView.textInset),
@@ -465,7 +499,7 @@ final class QuickAdjustColumnsView: UIView, QuickAdjustTabContent {
     /// A section's first row brings its header along; the column's first
     /// row scrolls to the very top.
     private func scrollIntoView(_ view: UIView, column: Int, row: Int) {
-        guard scrollViews.indices.contains(column) else { return }
+        guard scrollViews.indices.contains(column), row >= pinnedCounts[column] else { return }
         let scroll = scrollViews[column]
         scroll.layoutIfNeeded()
         var frame = view.convert(view.bounds, to: scroll).insetBy(dx: 0, dy: -Metrics.columnInset)
@@ -692,20 +726,37 @@ final class QuickAdjustRowView: UIView {
 
             rightArrow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             rightArrow.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            valueLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -44),
-            valueLabel.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             leftArrow.trailingAnchor.constraint(equalTo: valueLabel.leadingAnchor, constant: -12),
             leftArrow.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ]
-        if !(valueLabel.text?.isEmpty ?? true) || isSetting {
-            constraints.append(titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: leftArrow.leadingAnchor, constant: -12))
+        let hasValue = !(valueLabel.text?.isEmpty ?? true)
+        if case .track = item {
+            // A track's source (a download's): on the first line, level with
+            // the language and right-aligned. The language gives way first.
+            constraints += [
+                valueLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.textInset),
+                valueLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+                titleLabel.trailingAnchor.constraint(
+                    lessThanOrEqualTo: hasValue ? valueLabel.leadingAnchor : content.trailingAnchor,
+                    constant: hasValue ? -16 : -Self.textInset),
+            ]
         } else {
-            constraints.append(titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Self.textInset))
+            // A setting's value, with room for the edit arrows either side.
+            constraints += [
+                valueLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -44),
+                valueLabel.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            ]
+            if hasValue || isSetting {
+                constraints.append(titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: leftArrow.leadingAnchor, constant: -12))
+            } else {
+                constraints.append(titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Self.textInset))
+            }
         }
         if hasDetail {
+            // The release gets the whole second line.
             constraints += [
-                titleLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
-                detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+                titleLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
+                detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
             ]
         } else {
             constraints.append(titleLabel.centerYAnchor.constraint(equalTo: content.centerYAnchor))

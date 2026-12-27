@@ -196,6 +196,64 @@ final class SubtitleSourcesTests: XCTestCase {
         return stream
     }
 
+    func test_sort_bySourceAndRelease_AtoZ_andSDHFirst() {
+        var plex = candidate("c.release", origin: .plexSearch)
+        plex.matchPercent = 10
+        var sub = candidate("A.release", origin: .subSource)
+        sub.matchPercent = 90
+        var open = candidate("b.release", origin: .openSubtitles)
+        open.matchPercent = 50
+        let list = [plex, sub, open]
+        XCTAssertEqual(SubtitleSort.sorted(list, by: .source).map(\.sourceName), ["OpenSubtitles", "Plex", "SubSource"])
+        XCTAssertEqual(SubtitleSort.sorted(list, by: .release).map(\.release), ["A.release", "b.release", "c.release"])
+        XCTAssertEqual(SubtitleSort.sorted(list, by: .release, reversed: true).map(\.release),
+                       ["c.release", "b.release", "A.release"])
+        XCTAssertEqual(SubtitleSort.sorted(list, by: .percent, reversed: true).map(\.matchPercent), [10, 50, 90])
+        var state = SubtitleTableState(showsOtherEpisodes: true)
+        state.sortTapped(.release)
+        XCTAssertEqual(state.rows(list, file: nil).map(\.release), ["A.release", "b.release", "c.release"])
+        state.sortTapped(.release)
+        XCTAssertEqual(state.rows(list, file: nil).map(\.release), ["c.release", "b.release", "A.release"],
+                       "a second click on the sorted header reverses it")
+        state.sortTapped(.downloads)
+        XCTAssertFalse(state.sortReversed, "another column starts in its usual direction")
+        let sdh = SubtitleCandidate(id: "s", origin: .openSubtitles, release: "z", language: "en", isHearingImpaired: true,
+                                    isForced: false, downloads: nil, rating: nil, isHashMatch: false,
+                                    payload: .openSubtitles(fileID: 2))
+        XCTAssertEqual(SubtitleSort.sorted(list + [sdh], by: .sdh).map(\.release),
+                       ["z", "A.release", "b.release", "c.release"], "SDH first, then Match %")
+    }
+
+    func test_sortHeaders_neverReachTheNextColumn() {
+        let columns = SubtitleColumn.columns(isEpisode: true)
+        let frames = SubtitleColumn.frames(width: 1760, columns: columns)
+        for (index, column) in columns.enumerated() where column.sort != nil && index + 1 < columns.count {
+            guard let f = frames[column], let next = frames[columns[index + 1]] else { continue }
+            let button = SubtitleResultsViewController.headerButton(for: column)
+            button.configuration?.image = UIImage(systemName: "chevron.down")
+            let end = f.x - 14 + button.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+            let nextStart = columns[index + 1].sort != nil ? next.x - 14 : next.x
+            XCTAssertGreaterThanOrEqual(nextStart - end, 8, "\(column.title) runs into \(columns[index + 1].title)")
+        }
+
+    }
+
+    func test_markingDownloaded_byProviderIdOrStoredFile() {
+        func plex(_ key: String) -> SubtitleCandidate {
+            SubtitleCandidate(id: key, origin: .plexSearch, release: key, language: "en", isHearingImpaired: false,
+                              isForced: false, downloads: nil, rating: nil, isHashMatch: false,
+                              payload: .plex(stream(key: nil, sourceKey: key)))
+        }
+        let stored = LocalSubtitle(streamID: 1_900_000_001, server: "s", ratingKey: "1", origin: .openSubtitles,
+                                   release: "Kept.Release", language: "en", isHearingImpaired: false, isForced: false,
+                                   format: "srt", fileName: "a.srt", addedAt: Date())
+        let marked = SubtitleSearch.markingDownloaded(
+            [plex("/a"), plex("/b"), candidate("Kept.Release"), candidate("Other.Release"),
+             candidate("Kept.Release", origin: .subSource)],
+            sourceKeys: ["/a"], local: [stored])
+        XCTAssertEqual(marked.map(\.isDownloaded), [true, false, true, false, false])
+    }
+
     func test_origin() {
         XCTAssertEqual(SubtitleOrigin(stream(key: nil)), .embedded)
         XCTAssertEqual(SubtitleOrigin(stream(key: "/library/streams/1")), .externalFile)

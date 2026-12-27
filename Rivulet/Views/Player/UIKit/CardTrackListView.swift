@@ -51,6 +51,11 @@ final class CardTrackListView: UIView {
         let subtitle: String?
         let trackId: Int?
         let isSelected: Bool
+        /// A line above this row, between groups (`SubtitleMenuOrder`).
+        var dividerAbove = false
+        /// Runs instead of `onSelect` (Search for Subtitles, kept among the
+        /// tracks); receives the row so it can retitle it.
+        var action: ((CardTrackRowButton) -> Void)? = nil
     }
 
     private let rows: [Row]
@@ -208,9 +213,14 @@ final class CardTrackListView: UIView {
         }
 
         for row in rows {
+            if row.dividerAbove, !rowButtons.isEmpty { stack.addArrangedSubview(MenuSeparatorView()) }
             let button = CardTrackRowButton(row: row)
-            button.onTap = { [weak self] in
-                self?.onSelect(row.trackId)
+            if let action = row.action {
+                button.onTap = { [weak button] in if let button { action(button) } }
+            } else {
+                button.onTap = { [weak self] in
+                    self?.onSelect(row.trackId)
+                }
             }
             stack.addArrangedSubview(button)
             rowButtons.append(button)

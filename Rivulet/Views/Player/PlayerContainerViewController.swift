@@ -1516,21 +1516,36 @@ class PlayerContainerViewController: UIViewController {
         rail.onSubtitles = { [weak self] in
             guard let self, let vm = self.viewModel else { return }
             // Each row names where the subtitles came from and the release
-            // they were made for, on a second line the marquee scrolls.
-            let subtitleRows = [CardTrackListView.Row(title: "Off", subtitle: nil, trackId: nil,
-                                                      isSelected: vm.currentSubtitleTrackId == nil)]
-                + vm.subtitleTracks.map { track in
-                    CardTrackListView.Row(title: SubtitleLabels.title(track), subtitle: SubtitleLabels.detail(track),
-                                          trackId: track.id, isSelected: track.id == vm.currentSubtitleTrackId)
+            // they were made for, on a second line the marquee scrolls. The
+            // order is `SubtitleMenuOrder`'s, as in Quick Adjust and the
+            // detail page: the selected one, search and downloads, the rest.
+            let selected = vm.currentSubtitleTrackId
+            let groups = SubtitleMenuOrder.groups(
+                vm.subtitleTracks, offSelected: selected == nil, showsSearch: vm.canSearchSubtitles,
+                isSelected: { $0.id == selected }, isDownloaded: { $0.origin?.isDownloaded == true },
+                language: { $0.languageCode ?? $0.language })
+            let subtitleRows = groups.enumerated().flatMap { index, group in
+                group.enumerated().map { position, entry -> CardTrackListView.Row in
+                    var row: CardTrackListView.Row
+                    switch entry {
+                    case .off:
+                        row = .init(title: "Off", subtitle: nil, trackId: nil, isSelected: selected == nil)
+                    case .search:
+                        row = .init(title: "Search for Subtitles", subtitle: nil, trackId: nil, isSelected: false)
+                        row.action = { [weak self] button in
+                            self?.searchSubtitles(idleTitle: "Search for Subtitles") { [weak button] in button?.setTitle($0) }
+                        }
+                    case .track(let track):
+                        row = .init(title: SubtitleLabels.title(track), subtitle: SubtitleLabels.detail(track),
+                                    trackId: track.id, isSelected: track.id == selected)
+                    }
+                    row.dividerAbove = index > 0 && position == 0
+                    return row
                 }
+            }
             self.presentRailPanel(
                 content: CardTrackListView(
                     header: "Subtitles", rows: subtitleRows,
-                    actions: vm.canSearchSubtitles ? [
-                        CardActionConfig(title: "Search for Subtitles") { [weak self] row in
-                            self?.searchSubtitles(idleTitle: "Search for Subtitles") { [weak row] in row?.setTitle($0) }
-                        },
-                    ] : [],
                     steppers: [
                         // Delay: sticky per movie/episode (ratingKey).
                         CardStepperConfig(
@@ -1874,7 +1889,8 @@ class PlayerContainerViewController: UIViewController {
                 .setting(QuickAdjustSetting(
                     title: "Zoom",
                     value: { [weak vm] in vm?.videoZoomMode.title ?? VideoZoomMode.fit.title },
-                    onStep: { [weak vm] step in vm?.adjustVideoZoom(bySteps: step) })),
+                    onStep: { [weak vm] step in vm?.adjustVideoZoom(bySteps: step) },
+                    flips: true)),
                 .setting(QuickAdjustSetting(
                     title: "Quality",
                     value: { quality.preview.label },
@@ -1895,7 +1911,7 @@ class PlayerContainerViewController: UIViewController {
     /// adjustments where the output supports them) and TRACKS (the same picks
     /// and saving as the rail's Audio menu). Tracks alone with no options.
     private func audioTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> UIView {
-        let tracks: [QuickAdjustItem] = vm.audioTracks.map { track in
+        let tracks: [QuickAdjustItem] = Self.englishFirst(vm.audioTracks).map { track in
             .track(title: track.name,
                    detail: [track.language, track.codec?.uppercased()].compactMap { $0 }.joined(separator: " • "),
                    isSelected: track.id == vm.currentAudioTrackId,
@@ -1931,8 +1947,9 @@ class PlayerContainerViewController: UIViewController {
     /// APPEARANCE, POSITION and TIMING (every setting previews live) and
     /// TRACKS (the selected one, Search Subtitles and downloads, the rest).
     private func subtitlesTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> UIView {
-        // The selected track, then Search Subtitles with the files searches
-        // downloaded (their source at the right), then None and the rest.
+        // `SubtitleMenuOrder`: the selected track, then Search Subtitles with
+        // the files searches downloaded (their source at the right), then
+        // English, None and the rest.
         let selected = vm.currentSubtitleTrackId
         func item(_ track: MediaTrack) -> QuickAdjustItem {
             let downloaded = track.origin?.isDownloaded == true
@@ -1942,18 +1959,26 @@ class PlayerContainerViewController: UIViewController {
                           isSelected: track.id == selected,
                           onSelect: { [weak vm] in vm?.selectSubtitleTrack(id: track.id) })
         }
-        let none = QuickAdjustItem.track(title: "None", detail: nil, isSelected: selected == nil,
-                                         onSelect: { [weak vm] in vm?.selectSubtitleTrack(id: nil) })
-        let downloads = vm.subtitleTracks.filter { $0.origin?.isDownloaded == true }.map(item)
-        let others = vm.subtitleTracks.filter { $0.origin?.isDownloaded != true }.map(item)
-        var searchGroup: [QuickAdjustItem] = []
-        if vm.canSearchSubtitles {
-            searchGroup.append(.action(title: Self.searchTitle) { [weak self] retitle in
-                self?.searchSubtitles(idleTitle: Self.searchTitle, retitle: retitle)
-            })
+        let groups = SubtitleMenuOrder.groups(
+            vm.subtitleTracks, offSelected: selected == nil, showsSearch: vm.canSearchSubtitles,
+            isSelected: { $0.id == selected }, isDownloaded: { $0.origin?.isDownloaded == true },
+            language: { $0.languageCode ?? $0.language })
+        let tracks: [QuickAdjustItem] = groups.enumerated().flatMap { index, group -> [QuickAdjustItem] in
+            let items = group.map { entry -> QuickAdjustItem in
+                switch entry {
+                case .off:
+                    return .track(title: "None", detail: nil, isSelected: selected == nil,
+                                  onSelect: { [weak vm] in vm?.selectSubtitleTrack(id: nil) })
+                case .search:
+                    return .action(title: Self.searchTitle) { [weak self] retitle in
+                        self?.searchSubtitles(idleTitle: Self.searchTitle, retitle: retitle)
+                    }
+                case .track(let track):
+                    return item(track)
+                }
+            }
+            return index == 0 ? items : [.separator] + items
         }
-        searchGroup += downloads
-        let tracks = Self.trackGroups([searchGroup, [none] + others])
         let view = QuickAdjustColumnsView(columns: [
             [
                 QuickAdjustSection(header: "Appearance", items: [
@@ -1991,7 +2016,8 @@ class PlayerContainerViewController: UIViewController {
                             let next = SubtitlePlacement.current.toggled
                             SubtitlePlacement.current = next
                             self?.captionOverlay?.placement = next
-                        })),
+                        },
+                        flips: true)),
                     // The same setting as Settings → Subtitle Margin.
                     .setting(QuickAdjustSetting(
                         title: "Margin",
@@ -2000,7 +2026,8 @@ class PlayerContainerViewController: UIViewController {
                             let next = SubtitleMargin.current.toggled
                             SubtitleMargin.current = next
                             self?.captionOverlay?.margin = next
-                        })),
+                        },
+                        flips: true)),
                     .setting(QuickAdjustSetting(
                         title: "Position",
                         value: { [weak vm] in SubtitleAdjustments.formattedHeight(vm?.subtitleHeightUnits ?? 0) },
@@ -2024,6 +2051,16 @@ class PlayerContainerViewController: UIViewController {
     }
 
     private static let searchTitle = "Search Subtitles"
+
+    /// English tracks (SDH and forced included) ahead of the rest, each
+    /// group in its own order.
+    static func englishFirst(_ tracks: [MediaTrack]) -> [MediaTrack] {
+        tracks.filter(isEnglish) + tracks.filter { !isEnglish($0) }
+    }
+
+    static func isEnglish(_ track: MediaTrack) -> Bool {
+        SubtitleMenuOrder.isEnglish(track.languageCode ?? track.language)
+    }
 
     /// The selected track first, then each group, with a line between.
     static func trackGroups(_ groups: [[QuickAdjustItem]]) -> [QuickAdjustItem] {

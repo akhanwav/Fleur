@@ -76,6 +76,9 @@ nonisolated struct SubtitleCandidate: Identifiable, Sendable {
     var matchKind: SubtitleMatchKind = .title
     /// The source marks it dub-matched (SubSource's commentary).
     var isDubtitle = false
+    /// Already downloaded for this title: on the server (a Plex search pick)
+    /// or on the Apple TV (`LocalSubtitleStore`). Set by `SubtitleSearch.search`.
+    var isDownloaded = false
 
     var info: ReleaseInfo { ReleaseParser.parse(release) }
 
@@ -112,23 +115,54 @@ nonisolated enum SubtitleKind: Int, CaseIterable, Sendable {
 /// the others, then the sources' own order.
 nonisolated enum SubtitleSort: Sendable, CaseIterable {
     case percent, match, downloads, rating
+    /// A to Z by the name the Source column shows ("OpenSubtitles", "Plex", "SubSource").
+    case source
+    /// A to Z by release name.
+    case release
+    /// SDH first.
+    case sdh
 
-    static func sorted(_ candidates: [SubtitleCandidate], by sort: SubtitleSort = .percent) -> [SubtitleCandidate] {
+    /// `reversed` flips only the sort's own column; ties still fall through
+    /// to Match %, best first, then the sources' own order.
+    static func sorted(_ candidates: [SubtitleCandidate], by sort: SubtitleSort = .percent,
+                       reversed: Bool = false) -> [SubtitleCandidate] {
         func keys(_ c: SubtitleCandidate) -> [Double] {
             let percent = Double(c.matchPercent), kind = Double(c.matchKind.rawValue)
             let downloads = Double(c.downloads ?? -1), rating = c.rating ?? -1
             switch sort {
-            case .percent: return [percent, kind, downloads, rating]
+            case .percent, .source, .release, .sdh: return [percent, kind, downloads, rating]
             case .match: return [kind, percent, downloads, rating]
             case .downloads: return [downloads, percent, rating]
             case .rating: return [rating, percent, downloads]
             }
         }
+        /// The sort's own column, in its usual direction; nil on a tie.
+        func primary(_ a: SubtitleCandidate, _ b: SubtitleCandidate) -> Bool? {
+            switch sort {
+            case .source:
+                let x = a.sourceName, y = b.sourceName
+                return x == y ? nil : x.localizedStandardCompare(y) == .orderedAscending
+            case .release:
+                let order = a.release.localizedStandardCompare(b.release)
+                return order == .orderedSame ? nil : order == .orderedAscending
+            case .sdh:
+                return a.isSDH == b.isSDH ? nil : a.isSDH
+            case .percent, .match, .downloads, .rating:
+                let x = keys(a)[0], y = keys(b)[0]
+                return x == y ? nil : x > y
+            }
+        }
         return candidates.enumerated().sorted { a, b in
+            if let order = primary(a.element, b.element) { return reversed ? !order : order }
             let x = keys(a.element), y = keys(b.element)
             return x != y ? x.lexicographicallyPrecedes(y, by: >) : a.offset < b.offset
         }.map(\.element)
     }
+}
+
+extension SubtitleCandidate {
+    /// The Source column's name: Plex's own search reads as "Plex" there.
+    var sourceName: String { origin == .plexSearch ? "Plex" : origin.label }
 }
 
 /// How alike a release name is to the file's, used to pick which of a
