@@ -57,6 +57,9 @@ final class PlayerRailPanelView: UIView {
     /// it happens to be showing) constrains itself to this.
     static var fullContentHeight: CGFloat { Metrics.maxHeight - Metrics.padding * 2 }
 
+    /// The same for the top quick-adjust panel, at its own cap.
+    static var topPanelContentMaxHeight: CGFloat { Metrics.topPanelMaxHeight - Metrics.padding * 2 }
+
     fileprivate enum Metrics {
         static let cornerRadius: CGFloat = 54
         static let buttonGap: CGFloat = 20.5

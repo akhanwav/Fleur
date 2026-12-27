@@ -1528,7 +1528,7 @@ class PlayerContainerViewController: UIViewController {
                     header: "Subtitles", rows: subtitleRows,
                     actions: vm.canSearchSubtitles ? [
                         CardActionConfig(title: "Search for Subtitles") { [weak self] row in
-                            self?.searchSubtitles(from: row)
+                            self?.searchSubtitles(idleTitle: "Search for Subtitles") { [weak row] in row?.setTitle($0) }
                         },
                     ] : [],
                     steppers: [
@@ -1537,9 +1537,10 @@ class PlayerContainerViewController: UIViewController {
                             title: "Delay",
                             value: { [weak vm] in SubtitleAdjustments.formattedDelay(vm?.subtitleDelaySeconds ?? 0) },
                             onStep: { [weak vm] step in vm?.adjustSubtitleDelay(bySteps: step) }),
-                        // Height: sticky per title, like Delay above.
+                        // Position: sticky per title, like Delay above. The
+                        // same setting as Quick Adjust's Position.
                         CardStepperConfig(
-                            title: "Height",
+                            title: "Position",
                             value: { [weak vm] in
                                 SubtitleAdjustments.formattedHeight(vm?.subtitleHeightUnits ?? 0)
                             },
@@ -1700,16 +1701,18 @@ class PlayerContainerViewController: UIViewController {
 
     /// Searches while the Subtitles menu stays up, then swaps in the results,
     /// unless that menu was closed meanwhile.
-    private func searchSubtitles(from row: CardTrackRowButton) {
+    /// From the rail's Subtitles menu or Quick Adjust's Get More… row.
+    private func searchSubtitles(idleTitle: String, retitle: @escaping (String) -> Void) {
         guard let vm = viewModel, subtitleSearchTask == nil else { return }
-        let origin = activeRailPanel
-        row.setTitle("Searching…")
-        subtitleSearchTask = Task { [weak self, weak vm, weak row] in
+        let origin = activeRailPanel ?? activeTopPanel
+        retitle("Searching…")
+        subtitleSearchTask = Task { [weak self, weak vm] in
             let results = try? await vm?.searchSubtitles()
             guard let self else { return }
             self.subtitleSearchTask = nil
-            row?.setTitle("Search for Subtitles")
-            guard let vm, let origin, self.activeRailPanel === origin else { return }
+            retitle(idleTitle)
+            guard let vm, let origin,
+                  self.activeRailPanel === origin || self.activeTopPanel === origin else { return }
             self.showSubtitleResults(results ?? SubtitleSearchResults(notices: ["Search Failed"]))
         }
     }
@@ -1720,6 +1723,7 @@ class PlayerContainerViewController: UIViewController {
     private func showSubtitleResults(_ results: SubtitleSearchResults) {
         guard let vm = viewModel else { return }
         activeRailPanel?.dismissPanel()
+        activeTopPanel?.dismissPanel()
         let metadata = vm.metadata
         var heading = metadata.grandparentTitle ?? metadata.title ?? ""
         if let s = metadata.parentIndex, let e = metadata.index, metadata.type == "episode" {
@@ -1838,10 +1842,10 @@ class PlayerContainerViewController: UIViewController {
         activeTopPanel?.dismissPanel()
     }
 
-    /// "4K • Dolby Vision • 23.976 fps • Direct Play" — whatever of these is
-    /// actually known for this title. Every field already exists elsewhere
-    /// (the Details pane reads the same ones); this just condenses them.
-    private func videoInfoLine(vm: UniversalPlayerViewModel) -> String {
+    /// "4K • Dolby Vision • 23.976 fps" — whatever of these is actually
+    /// known for this title. Every field already exists elsewhere (the
+    /// Details pane reads the same ones); this just condenses them.
+    private func videoSpecsLine(vm: UniversalPlayerViewModel) -> String {
         let meta = vm.metadata
         var parts: [String] = []
         if let resolution = meta.Media?.first?.videoResolution {
@@ -1853,151 +1857,191 @@ class PlayerContainerViewController: UIViewController {
             parts.append("HDR10")
         }
         if let frameRate = meta.Media?.first?.videoFrameRate { parts.append(frameRate) }
-        parts.append(vm.streamingModeInfo.video.rawValue)
         return parts.joined(separator: " • ")
     }
 
-    /// Quick Adjust's own rows read noticeably smaller than their new ~900pt
-    /// row width suggested, now that the panel itself spans close to the
-    /// full screen — about 18% over `CardTrackListView`'s normal (450pt
-    /// popup) size, with the row height scaled to match so nothing clips.
-    private static let quickAdjustRowScale: CGFloat = 1.18
-
-    /// Zoom (Fit/Fill) and Quality, plus a read-only line of what's actually
-    /// playing. Filter doesn't fit here — it's a language/scene setting, not
-    /// a picture one — and stays rail-only.
-    private func videoTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> CardTrackListView {
-        CardTrackListView(
-            header: "Video", rows: [],
-            steppers: [
-                CardStepperConfig(
+    /// DETAILS (what is playing, read-only) and OPTIONS (Zoom, Quality).
+    /// Filter is a language/scene setting, not a picture one, and stays
+    /// rail-only.
+    private func videoTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> UIView {
+        // Quality restarts the stream, so stepping only previews; the choice
+        // applies once, when the edit ends, and only if it changed.
+        let quality = PendingChoice(choices: StreamingQuality.allChoices, current: vm.qualityChoice)
+        let details = [videoSpecsLine(vm: vm), vm.streamingModeInfo.video.rawValue].filter { !$0.isEmpty }
+        let view = QuickAdjustColumnsView(columns: [
+            [QuickAdjustSection(header: "Details", items: details.map { .text($0) })],
+            [QuickAdjustSection(header: "Options", items: [
+                .setting(QuickAdjustSetting(
                     title: "Zoom",
                     value: { [weak vm] in vm?.videoZoomMode.title ?? VideoZoomMode.fit.title },
-                    onStep: { [weak vm] step in vm?.adjustVideoZoom(bySteps: step) },
-                    usesArrowKeys: true,
-                    onUpAtStart: onUpAtStart),
-                CardStepperConfig(
+                    onStep: { [weak vm] step in vm?.adjustVideoZoom(bySteps: step) })),
+                .setting(QuickAdjustSetting(
                     title: "Quality",
-                    value: { [weak vm] in vm?.qualityChoice.label ?? StreamingQuality.original.label },
-                    onStep: { [weak vm] step in
-                        guard let vm else { return }
-                        let choices = StreamingQuality.allChoices
-                        guard let index = choices.firstIndex(of: vm.qualityChoice) else { return }
-                        let next = ((index + step) % choices.count + choices.count) % choices.count
-                        vm.selectQuality(choices[next])
+                    value: { quality.preview.label },
+                    onStep: { step in quality.step(by: step) },
+                    onBeginEditing: { [weak vm] in
+                        if let vm { quality.begin(current: vm.qualityChoice) }
                     },
-                    usesArrowKeys: true),
-            ],
-            infoLine: videoInfoLine(vm: vm),
-            rowScale: Self.quickAdjustRowScale,
-            rowsAreBoxed: true,
-            onSelect: { _ in })
+                    onEndEditing: { [weak vm] in
+                        if let choice = quality.commit() { vm?.selectQuality(choice) }
+                    })),
+            ])],
+        ])
+        view.onUpAtStart = onUpAtStart
+        return view
     }
 
-    /// Audio Sync, the same global value shared live with the Audio panel's
-    /// own Sync stepper. aether route only — AVPlayer (hls) has no
-    /// audio-delay hook, so the tab shows a plain notice instead.
-    private func audioTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> CardTrackListView {
-        guard vm.aetherPlayer != nil else {
-            return CardTrackListView(
-                header: "Audio", rows: [], infoLine: "Not available for this stream", onSelect: { _ in })
+    /// OPTIONS (Sync and Reset on the aether route, the system's audio
+    /// adjustments where the output supports them) and TRACKS (the same picks
+    /// and saving as the rail's Audio menu). Tracks alone with no options.
+    private func audioTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> UIView {
+        let tracks: [QuickAdjustItem] = vm.audioTracks.map { track in
+            .track(title: track.name,
+                   detail: [track.language, track.codec?.uppercased()].compactMap { $0 }.joined(separator: " • "),
+                   isSelected: track.id == vm.currentAudioTrackId,
+                   onSelect: { [weak vm] in vm?.selectAudioTrack(id: track.id) })
         }
-        return CardTrackListView(
-            header: "Audio", rows: [],
-            steppers: [
-                CardStepperConfig(
-                    title: "Sync",
-                    value: { [weak vm] in
-                        guard let vm else { return AudioSyncAdjustments.formatted(0) }
-                        return vm.isApplyingAudioSync
-                            ? "Applying…" : AudioSyncAdjustments.formatted(vm.audioSyncOffsetMs)
-                    },
-                    onStep: { [weak vm] step in vm?.adjustAudioSync(bySteps: step) },
-                    usesArrowKeys: true,
-                    changePublisher: Publishers.Merge(
-                        vm.$audioSyncOffsetMs.map { _ in () },
-                        vm.$isApplyingAudioSync.map { _ in () }
-                    ).eraseToAnyPublisher(),
-                    onUpAtStart: onUpAtStart),
-            ],
-            rowScale: Self.quickAdjustRowScale,
-            rowsAreBoxed: true,
-            onSelect: { _ in })
+        var options: [QuickAdjustItem] = []
+        if vm.aetherPlayer != nil {
+            options.append(.setting(QuickAdjustSetting(
+                title: "Sync",
+                value: { [weak vm] in
+                    guard let vm else { return AudioSyncAdjustments.formatted(0) }
+                    return vm.isApplyingAudioSync
+                        ? "Applying…" : AudioSyncAdjustments.formatted(vm.audioSyncOffsetMs)
+                },
+                onStep: { [weak vm] step in vm?.adjustAudioSync(bySteps: step) },
+                changePublisher: Publishers.Merge(
+                    vm.$audioSyncOffsetMs.map { _ in () },
+                    vm.$isApplyingAudioSync.map { _ in () }
+                ).eraseToAnyPublisher())))
+            options.append(.action(title: "Reset to 0 ms") { [weak vm] _ in vm?.resetAudioSyncToZero() })
+        }
+        options += SystemAudioAdjustment.menuToggles.map { config in
+            .toggle(title: config.title, isOn: config.isOn, onToggle: config.onToggle)
+        }
+        var columns: [[QuickAdjustSection]] = []
+        if !options.isEmpty { columns.append([QuickAdjustSection(header: "Options", items: options)]) }
+        columns.append([QuickAdjustSection(header: "Tracks", items: Self.selectedFirst(tracks))])
+        let view = QuickAdjustColumnsView(columns: columns)
+        view.onUpAtStart = onUpAtStart
+        return view
     }
 
-    /// Style (cycling, with live preview), Size and Brightness (live preview),
-    /// Delay, Placement, Margin, Position.
-    private func subtitlesTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> CardTrackListView {
-        CardTrackListView(
-            header: "Subtitles", rows: [],
-            steppers: [
-                CardStepperConfig(
-                    title: "Style",
-                    value: { SubtitleStylePreset.selected.title },
-                    onStep: { [weak self] step in
-                        let next = SubtitleStylePreset.selected.advanced(bySteps: step)
-                        SubtitleStylePreset.selected = next
-                        self?.captionOverlay?.style = SubtitleStylePreset.effectiveStyle
-                    },
-                    usesArrowKeys: true,
-                    onUpAtStart: onUpAtStart),
-                // One global value, like Style.
-                CardStepperConfig(
-                    title: "Size",
-                    value: { SubtitleSize.formatted(SubtitleSize.percent) },
-                    onStep: { [weak self] step in
-                        SubtitleSize.percent = SubtitleSize.stepped(SubtitleSize.percent, by: step)
-                        self?.captionOverlay?.textSizeScale = CGFloat(SubtitleSize.percent) / 100
-                        self?.captionOverlay?.showPreview()
-                    },
-                    usesArrowKeys: true),
-                // Saved for HDR and SDR apart; the value is this title's.
-                CardStepperConfig(
-                    title: "Brightness",
-                    value: { [weak vm] in SubtitleBrightness.formatted(vm?.subtitleBrightnessPercent ?? 100) },
-                    onStep: { [weak vm, weak self] step in
-                        vm?.adjustSubtitleBrightness(bySteps: step)
-                        if let vm { self?.captionOverlay?.textBrightness = CGFloat(vm.subtitleBrightnessPercent) / 100 }
-                        self?.captionOverlay?.showPreview()
-                    },
-                    usesArrowKeys: true),
-                CardStepperConfig(
-                    title: "Delay",
-                    value: { [weak vm] in SubtitleAdjustments.formattedDelay(vm?.subtitleDelaySeconds ?? 0) },
-                    onStep: { [weak vm] step in vm?.adjustSubtitleDelay(bySteps: step) },
-                    usesArrowKeys: true),
-                CardStepperConfig(
-                    title: "Placement",
-                    value: { [weak self] in (self?.captionOverlay?.placement ?? .current).title },
-                    onStep: { [weak self] _ in
-                        let next = SubtitlePlacement.current.toggled
-                        SubtitlePlacement.current = next
-                        self?.captionOverlay?.placement = next
-                    },
-                    usesArrowKeys: true),
-                // The same setting as Settings → Subtitle Margin.
-                CardStepperConfig(
-                    title: "Margin",
-                    value: { [weak self] in (self?.captionOverlay?.margin ?? .current).title },
-                    onStep: { [weak self] _ in
-                        let next = SubtitleMargin.current.toggled
-                        SubtitleMargin.current = next
-                        self?.captionOverlay?.margin = next
-                    },
-                    usesArrowKeys: true),
-                CardStepperConfig(
-                    title: "Position",
-                    value: { [weak vm] in SubtitleAdjustments.formattedHeight(vm?.subtitleHeightUnits ?? 0) },
-                    onStep: { [weak vm, weak self] step in
-                        vm?.adjustSubtitleHeight(
-                            bySteps: step,
-                            lowest: self?.captionOverlay?.lowestUsefulHeightUnits ?? -SubtitleAdjustments.heightUnitMax)
-                    },
-                    usesArrowKeys: true),
+    /// APPEARANCE, POSITION and TIMING (every setting previews live) and
+    /// TRACKS (the selected one, Search Subtitles and downloads, the rest).
+    private func subtitlesTabContent(vm: UniversalPlayerViewModel, onUpAtStart: @escaping () -> Void) -> UIView {
+        // The selected track, then Search Subtitles with the files searches
+        // downloaded (their source at the right), then None and the rest.
+        let selected = vm.currentSubtitleTrackId
+        func item(_ track: MediaTrack) -> QuickAdjustItem {
+            let downloaded = track.origin?.isDownloaded == true
+            return .track(title: SubtitleLabels.title(track),
+                          detail: downloaded ? track.releaseName : SubtitleLabels.detail(track),
+                          source: downloaded ? track.origin?.label : nil,
+                          isSelected: track.id == selected,
+                          onSelect: { [weak vm] in vm?.selectSubtitleTrack(id: track.id) })
+        }
+        let none = QuickAdjustItem.track(title: "None", detail: nil, isSelected: selected == nil,
+                                         onSelect: { [weak vm] in vm?.selectSubtitleTrack(id: nil) })
+        let downloads = vm.subtitleTracks.filter { $0.origin?.isDownloaded == true }.map(item)
+        let others = vm.subtitleTracks.filter { $0.origin?.isDownloaded != true }.map(item)
+        var searchGroup: [QuickAdjustItem] = []
+        if vm.canSearchSubtitles {
+            searchGroup.append(.action(title: Self.searchTitle) { [weak self] retitle in
+                self?.searchSubtitles(idleTitle: Self.searchTitle, retitle: retitle)
+            })
+        }
+        searchGroup += downloads
+        let tracks = Self.trackGroups([searchGroup, [none] + others])
+        let view = QuickAdjustColumnsView(columns: [
+            [
+                QuickAdjustSection(header: "Appearance", items: [
+                    .setting(QuickAdjustSetting(
+                        title: "Style",
+                        value: { SubtitleStylePreset.selected.title },
+                        onStep: { [weak self] step in
+                            SubtitleStylePreset.selected = SubtitleStylePreset.selected.advanced(bySteps: step)
+                            self?.captionOverlay?.style = SubtitleStylePreset.effectiveStyle
+                        })),
+                    // One global value, like Style.
+                    .setting(QuickAdjustSetting(
+                        title: "Size",
+                        value: { SubtitleSize.formatted(SubtitleSize.percent) },
+                        onStep: { [weak self] step in
+                            SubtitleSize.percent = SubtitleSize.stepped(SubtitleSize.percent, by: step)
+                            self?.captionOverlay?.textSizeScale = CGFloat(SubtitleSize.percent) / 100
+                            self?.captionOverlay?.showPreview()
+                        })),
+                    // Saved for HDR and SDR apart; the value is this title's.
+                    .setting(QuickAdjustSetting(
+                        title: "Brightness",
+                        value: { [weak vm] in SubtitleBrightness.formatted(vm?.subtitleBrightnessPercent ?? 100) },
+                        onStep: { [weak vm, weak self] step in
+                            vm?.adjustSubtitleBrightness(bySteps: step)
+                            if let vm { self?.captionOverlay?.textBrightness = CGFloat(vm.subtitleBrightnessPercent) / 100 }
+                            self?.captionOverlay?.showPreview()
+                        })),
+                ]),
+                QuickAdjustSection(header: "Position", items: [
+                    .setting(QuickAdjustSetting(
+                        title: "Placement",
+                        value: { [weak self] in (self?.captionOverlay?.placement ?? .current).title },
+                        onStep: { [weak self] _ in
+                            let next = SubtitlePlacement.current.toggled
+                            SubtitlePlacement.current = next
+                            self?.captionOverlay?.placement = next
+                        })),
+                    // The same setting as Settings → Subtitle Margin.
+                    .setting(QuickAdjustSetting(
+                        title: "Margin",
+                        value: { [weak self] in (self?.captionOverlay?.margin ?? .current).title },
+                        onStep: { [weak self] _ in
+                            let next = SubtitleMargin.current.toggled
+                            SubtitleMargin.current = next
+                            self?.captionOverlay?.margin = next
+                        })),
+                    .setting(QuickAdjustSetting(
+                        title: "Position",
+                        value: { [weak vm] in SubtitleAdjustments.formattedHeight(vm?.subtitleHeightUnits ?? 0) },
+                        onStep: { [weak vm, weak self] step in
+                            vm?.adjustSubtitleHeight(
+                                bySteps: step,
+                                lowest: self?.captionOverlay?.lowestUsefulHeightUnits ?? -SubtitleAdjustments.heightUnitMax)
+                        })),
+                ]),
+                QuickAdjustSection(header: "Timing", items: [
+                    .setting(QuickAdjustSetting(
+                        title: "Delay",
+                        value: { [weak vm] in SubtitleAdjustments.formattedDelay(vm?.subtitleDelaySeconds ?? 0) },
+                        onStep: { [weak vm] step in vm?.adjustSubtitleDelay(bySteps: step) })),
+                ]),
             ],
-            rowScale: Self.quickAdjustRowScale,
-            rowsAreBoxed: true,
-            onSelect: { _ in })
+            [QuickAdjustSection(header: "Tracks", items: tracks)],
+        ])
+        view.onUpAtStart = onUpAtStart
+        return view
+    }
+
+    private static let searchTitle = "Search Subtitles"
+
+    /// The selected track first, then each group, with a line between.
+    static func trackGroups(_ groups: [[QuickAdjustItem]]) -> [QuickAdjustItem] {
+        let selected = groups.joined().first(where: \.isSelectedTrack)
+        var result: [QuickAdjustItem] = selected.map { [$0] } ?? []
+        for group in groups {
+            let rest = group.filter { !$0.isSelectedTrack }
+            guard !rest.isEmpty else { continue }
+            if !result.isEmpty { result.append(.separator) }
+            result += rest
+        }
+        return result
+    }
+
+    /// The selected track first, a line, then the rest in their order. The
+    /// order holds while the panel is open; a new pick moves up next time.
+    static func selectedFirst(_ items: [QuickAdjustItem]) -> [QuickAdjustItem] {
+        trackGroups([items])
     }
 
     // MARK: - Info pane
